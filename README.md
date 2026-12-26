@@ -31,7 +31,7 @@ Most uninstallers leave folders, settings and shortcuts on your disk. App Cleane
 - Lists the full path and size of every item before removal
 - Never offers Windows folders or folders that several apps share
 - Keeps any folder that another installed app still uses
-- Reads the registry but never changes it itself
+- Reads the registry but does not change it. Setup adds one entry, so Windows lists App Cleaner itself, and uninstalling removes it
 - Does not follow folder links, so files outside the app's folders are not touched
 - Needs an extra confirmation before deleting forever
 - Marks drivers, system parts and possible game saves with a warning
@@ -53,7 +53,7 @@ To try it without installing, right-click `Start-AppCleaner.ps1` and choose **Ru
 
 A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards. Windows may ask before it runs a downloaded file. On a work or school PC, scripts may be turned off.
 
-**To remove it:** delete both shortcuts and the folder `%LOCALAPPDATA%\Programs\App Cleaner`.
+**To remove it:** close App Cleaner, open **Settings > Apps > Installed apps**, find App Cleaner and choose **Uninstall**.
 
 ### How it works
 
@@ -73,7 +73,7 @@ This creates `app-cleaner.html`, and `mock.html`, a test page with sample data t
 
 ```
 Setup.cmd               Opens the setup window
-Install-AppCleaner.ps1  Setup window, adds the app to the Desktop and Start menu
+Install-AppCleaner.ps1  Setup window and uninstaller
 Start-AppCleaner.ps1    Starts the app
 app-cleaner.html        Finished app
 app-cleaner.ico         Icon

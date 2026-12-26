@@ -23,7 +23,7 @@ def check(name, ok):
 
 
 def powershell(script):
-    return subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, errors="replace").stdout.strip()
 
 
 def wait(window, done, seconds=60):

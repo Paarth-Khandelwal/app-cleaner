@@ -14,6 +14,7 @@ if (-not (Test-Path -LiteralPath $page)) {
 $bridge = @'
 <script>
 const ask = async (what, arg) => { const r = await fetch("do", { method: "POST", body: JSON.stringify({ what, arg }) }), a = await r.json(); if (a.error) throw new Error(a.error); return a; };
+localStorage.look ??= "@LOOK@"; // the address changes at every start, so the browser alone would forget it
 const lost = e => { throw e instanceof TypeError ? new Error("App Cleaner has stopped. Close this window and start it again.") : e; };
 const call = (what, arg) => ask(what, arg).catch(lost);
 window.claude = { use: async () => ({
@@ -29,9 +30,13 @@ window.claude = { use: async () => ({
   } }
 }) };
 setInterval(() => ask("ping").catch(() => {}), 5000);
-addEventListener("pagehide", () => navigator.sendBeacon("do", JSON.stringify({ what: "bye" })));
+addEventListener("pagehide", () => navigator.sendBeacon("do", JSON.stringify({ what: "bye", arg: localStorage.look })));
 </script>
 '@
+$looks = 'dark', 'light', 'glass'; $lookFile = Join-Path $PSScriptRoot 'look.txt'
+$look = try { [IO.File]::ReadAllText($lookFile).Trim() } catch { }
+if ($look -notin $looks) { $look = 'dark' }
+$bridge = $bridge.Replace('@LOOK@', $look)
 $module = '<script type="module">'
 $html = [IO.File]::ReadAllText($page, [Text.Encoding]::UTF8).Replace($module, $bridge + $module)
 
@@ -107,7 +112,7 @@ while ($quiet -lt $limit -or $jobs.Count) {
         if ($arg -notin 'start shell:RecycleBinFolder', 'start ms-settings:appsfeatures') { throw 'This is not possible' }
         Start-Process $arg.Substring(6); Send-Json $c @{}
       }
-      'bye' { $quiet = $limit - 50; Send-Json $c @{} }  # a reload answers within these 5 seconds
+      'bye' { $quiet = $limit - 50; if ($arg -in $looks) { try { [IO.File]::WriteAllText($lookFile, $arg) } catch { } }; Send-Json $c @{} }  # a reload answers within these 5 seconds
       default { Send-Json $c @{} }
     }
   } catch { Send-Json $c @{ error = $_.Exception.Message } }
