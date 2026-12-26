@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>App Cleaner</title>
+<meta name="claude:search" content="A Windows desktop app that uninstalls programs and moves the folders and shortcuts they leave behind to the Recycle Bin. A person picks an app in the sidebar, including ones already gone that left files, and confirms once. Locations and sizes are in a details list. Dense desktop layout with dark, light and glass looks. Also called an uninstaller helper or leftover cleaner.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+/* 1. Primitives: raw values. Only the two layers below use them. */
+:root{
+  --teal-300:#5CC8BE;--teal-500:#2F8F86;--teal-700:#0B6B63;--teal-950:#06211E;
+  --grey-0:#FFF;--grey-50:#F7F8FA;--grey-100:#EEF0F3;--grey-150:#E6E9EE;--grey-300:#B6BAC2;--grey-400:#9CA2AD;--grey-500:#777E8A;
+  --grey-600:#5F6570;--grey-700:#4E545E;--grey-800:#31353C;--grey-850:#282B30;--grey-900:#1E2024;--grey-950:#17181B;--ink-light:#F2F3F5;--ink-dark:#15171A;
+  --amber-300:#F2BE7C;--amber-800:#8A4B00;--red-300:#FF9AA2;--red-700:#B3261E;--navy:#1B3358;--pine:#0E4642;--plum:#40284C;
+  --s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;
+  --r-s:6px;--r-m:8px;--r-l:12px;
+  --t-s:12px;--t-m:14px;--t-l:20px;
+  --quick:120ms;--normal:180ms;--ease:cubic-bezier(.16,1,.3,1);
+}
+/* 2. Meaning: one set per look */
+:root{color-scheme:dark;--backdrop:var(--grey-950);--surface:var(--grey-900);--panel:transparent;--panel-line:transparent;--raised:var(--grey-850);--field:var(--grey-850);--selected:var(--grey-800);--hover:rgb(255 255 255/.05);--press:rgb(255 255 255/.09);--line:rgb(255 255 255/.09);--edge:var(--grey-500);--text:var(--ink-light);--text-2:var(--grey-300);--text-3:var(--grey-400);--accent:var(--teal-300);--on-accent:var(--teal-950);--warn:var(--amber-300);--danger:var(--red-300)}
+:root[data-look=light]{color-scheme:light;--backdrop:var(--grey-100);--surface:var(--grey-0);--raised:var(--grey-50);--field:var(--grey-0);--selected:var(--grey-150);--hover:rgb(0 0 0/.04);--press:rgb(0 0 0/.07);--line:rgb(0 0 0/.10);--text:var(--ink-dark);--text-2:var(--grey-700);--text-3:var(--grey-600);--accent:var(--teal-700);--on-accent:var(--grey-0);--warn:var(--amber-800);--danger:var(--red-700)}
+:root[data-look=glass]{--backdrop:radial-gradient(60% 80% at 8% 0%,var(--pine),transparent),radial-gradient(60% 80% at 100% 12%,var(--navy),transparent),radial-gradient(70% 70% at 60% 110%,var(--plum),transparent),var(--grey-950);--surface:color-mix(in srgb,var(--grey-900) 86%,transparent);--panel:color-mix(in srgb,var(--grey-900) 60%,transparent);--panel-line:rgb(255 255 255/.10);--raised:color-mix(in srgb,var(--grey-850) 88%,transparent);--field:rgb(0 0 0/.28);--text-3:var(--grey-300);--selected:rgb(255 255 255/.11);--line:rgb(255 255 255/.12)}
+@media(prefers-reduced-transparency:reduce){:root[data-look=glass]{--backdrop:var(--grey-950);--surface:var(--grey-900);--panel:var(--grey-900);--raised:var(--grey-850);--field:var(--grey-850);--selected:var(--grey-800)}}
+/* 3. Components */
+:root{--control-h:32px;--row-h:30px;--side-w:240px;--button-bg:var(--accent);--button-text:var(--on-accent);--badge-bg:color-mix(in srgb,currentColor 10%,transparent);--folder:var(--warn)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--backdrop);color:var(--text);font:var(--t-m)/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:grid;grid-template:52px minmax(0,1fr)/var(--side-w) minmax(0,1fr)}
+h1,h2,p,ul{margin:0;padding:0}ul{list-style:none}
+h2{font-size:var(--t-l);font-weight:600}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);height:var(--control-h);padding:0 var(--s-3);border:1px solid transparent;border-radius:var(--r-s);background:none;cursor:pointer;transition:background var(--quick),transform var(--quick)}
+button:hover{background:var(--hover)}button:active{background:var(--press)}
+button:disabled{color:var(--text-3);cursor:default;background:none}
+button.icon{width:var(--control-h);padding:0}button.icon svg{width:18px;height:18px}
+button.main{background:var(--button-bg);color:var(--button-text);font-weight:600}
+button.main:hover{filter:brightness(1.08)}
+button.main:active:enabled,button.icon:active{transform:scale(.98)}
+button.main:disabled{background:var(--raised);color:var(--text-3);filter:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.box{position:relative;display:block}
+.box svg{position:absolute;left:10px;top:8px;color:var(--text-3);pointer-events:none}
+.box input{width:100%;height:var(--control-h);padding:0 10px 0 34px;background:var(--field);border:1px solid var(--line);border-bottom-color:var(--edge);border-radius:var(--r-s)}
+::placeholder{color:var(--text-3);opacity:1}
+/* top bar */
+header{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px}
+header h1{font-size:var(--t-m);font-weight:600;display:flex;align-items:center;gap:10px;width:220px}
+header h1 svg{width:20px;height:20px;color:var(--accent)}
+#look{margin-left:auto}#menu{display:none}
+/* sidebar */
+aside[inert]{opacity:.6}
+aside{display:flex;flex-direction:column;gap:var(--s-2);margin:0 0 var(--s-3) var(--s-3);padding:var(--s-2);min-height:0;background:var(--panel);border:1px solid var(--panel-line);border-radius:var(--r-l)}
+.head{display:flex;align-items:center;justify-content:space-between;height:28px;padding-left:var(--s-2);font-size:var(--t-s);font-weight:600;color:var(--text-2)}
+#close-menu{display:none}
+#apps{flex:1;overflow-y:auto;min-height:0;padding:2px}
+#apps li{display:flex;align-items:center;gap:2px}#apps input{margin:0 2px 0 6px}
+#bulk{display:flex;flex-wrap:wrap;gap:var(--s-2)}#bulk[hidden]{display:none}#bulk-go{flex:1}#bulk-size{width:100%;padding:0 var(--s-2);font-size:var(--t-s);color:var(--text-2)}
+#apps button{position:relative;flex:1;min-width:0;height:var(--row-h);justify-content:flex-start;text-align:left;padding:0 10px}
+#apps span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#apps .badge{flex:none;color:var(--warn)}
+#apps button[aria-pressed=true]{background:var(--selected)}
+#apps button[aria-pressed=true]::before{content:"";position:absolute;left:0;top:7px;height:16px;width:3px;border-radius:2px;background:var(--accent)}
+#apps p{padding:6px 10px;color:var(--text-3)}
+#storage-open,#settings,#bin{justify-content:flex-start;padding:0 10px}
+/* content card */
+main{display:flex;flex-direction:column;min-height:0;margin:0 var(--s-3) var(--s-3) var(--s-2);background:var(--surface);border:1px solid var(--line);border-radius:var(--r-l);overflow:hidden}
+main.wide{grid-column:1/-1;margin-left:12px}
+#table{flex:1;min-height:0;display:flex;flex-direction:column}
+#hero{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s-4);align-items:center;padding:var(--s-4) var(--s-5);border-bottom:1px solid var(--line)}
+#hero>svg{width:32px;height:32px;stroke-width:1.5;color:var(--accent)}
+#hero h2{overflow-wrap:anywhere;margin-bottom:4px}#hero p{color:var(--text-2)}#hero .end{margin:0}
+#storage{flex:1;min-height:0;display:flex;flex-direction:column}
+#storage[hidden]{display:none}
+#drive{flex:none;display:grid;gap:var(--s-2);padding:var(--s-4) var(--s-5);border-bottom:1px solid var(--line)}#drive p{color:var(--text-2)}
+.track{display:block;height:8px;background:var(--hover);border-radius:4px;overflow:hidden}.track i{display:block;height:100%;min-width:2px;background:var(--accent);border-radius:0 4px 4px 0}
+#sizes{flex:1;min-height:0;overflow:auto;margin:0;padding:6px;list-style:none}
+#sizes button{width:100%;height:var(--row-h);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 80px;gap:var(--s-3);align-items:center;text-align:left}
+#sizes .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#sizes .size{text-align:right;color:var(--text-2);font-variant-numeric:tabular-nums}
+#details{border-color:var(--edge)}
+#table.closed{justify-content:center}
+.closed #hero{grid-template-columns:minmax(0,440px);justify-content:center;justify-items:center;text-align:center;border:0}
+.closed #hero>svg{width:48px;height:48px;stroke-width:1.25}
+.closed .heads,.closed #rows{display:none}
+.row{display:grid;grid-template-columns:36px minmax(120px,1.1fr) minmax(120px,2fr) 84px 112px 40px;align-items:center}
+.heads{flex:none;padding:0 14px 0 8px;border-bottom:1px solid var(--line);overflow:hidden;scrollbar-gutter:stable}
+.heads button:focus-visible{outline-offset:-2px}
+.heads button{height:var(--row-h);padding:0 var(--s-2);justify-content:flex-start;font-size:var(--t-s);color:var(--text-2);border-radius:4px;gap:4px}
+.heads svg{width:12px;height:12px}
+.heads .size{justify-content:flex-end}
+#rows{flex:1;overflow-y:auto;padding:4px 14px 8px 8px;scrollbar-gutter:stable}
+#rows li{position:relative;height:var(--row-h);border-radius:var(--r-s);content-visibility:auto;contain-intrinsic-size:auto 30px}
+#rows li:hover{background:var(--hover)}
+#rows li.on{background:var(--selected)}
+#rows li.on:hover{background:color-mix(in srgb,var(--selected),var(--text) 6%)}
+#rows li.on::before{content:"";position:absolute;left:0;top:7px;height:16px;width:3px;border-radius:2px;background:var(--accent)}
+#rows li:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+#rows label{display:contents;cursor:pointer}
+#rows span{padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rows input{width:16px;height:16px;margin:0 0 0 12px;accent-color:var(--accent);outline:none}
+#rows .name{display:flex;align-items:center;gap:8px}#rows .name b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+#rows .name svg{color:var(--folder)}
+#rows .place{color:var(--text-2)}
+#rows .size{text-align:right;font-variant-numeric:tabular-nums;color:var(--text-2)}
+.badge{display:inline-block;padding:1px var(--s-2);border-radius:var(--r-l);font-size:var(--t-s);font-weight:400;background:var(--badge-bg);color:var(--text-2)}
+.similar .badge{color:var(--warn)}
+/* placeholder rows while searching */
+#skeleton{flex:1;padding:96px var(--s-5);overflow:hidden}
+#skeleton i{display:block;height:10px;margin:10px 0 20px;border-radius:var(--r-s);background:var(--press)}
+#rows button{height:26px;width:32px;color:var(--text-2)}#rows button svg{width:16px;height:16px}
+.message{flex:1;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center;overflow:auto}
+.message>svg{width:40px;height:40px;stroke-width:1.25;color:var(--text-3)}
+.message p{max-width:440px;color:var(--text-2)}
+.message .main{height:36px;padding:0 20px;margin-top:4px}
+footer{flex:none;min-height:28px;padding:5px 14px;border-top:1px solid var(--line);font-size:var(--t-s);color:var(--text-2);display:flex;justify-content:space-between;gap:16px}
+footer #status{overflow-wrap:anywhere;max-height:90px;overflow:auto}#count{flex:none}
+footer.bad #status{color:var(--danger)}
+/* keyboard focus shows a long name in full */
+#rows li:has(:focus-visible){height:auto;min-height:var(--row-h);padding:4px 0}
+#rows li:has(:focus-visible) :is(.place,.name b),#apps button:focus-visible span{white-space:normal;overflow-wrap:anywhere}
+#apps button:focus-visible{height:auto;min-height:var(--row-h)}
+/* moving line while a search runs */
+#work[aria-busy=true]::before{content:"";flex:none;height:2px;margin-bottom:-2px;width:30%;background:var(--accent);animation:slide 1.1s ease-in-out infinite alternate}
+@keyframes slide{to{transform:translateX(233%)}}
+/* confirmation */
+dialog{width:min(560px,calc(100% - 32px));padding:20px;border:1px solid var(--line);border-radius:var(--r-l);background:var(--raised);backdrop-filter:blur(28px) saturate(1.3);color:var(--text);box-shadow:0 16px 48px rgb(0 0 0/.4)}
+dialog[open]{animation:pop var(--normal) var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog p{margin:6px 0 12px;color:var(--text-2)}
+#confirm-warning{color:var(--warn);white-space:pre-line}
+#how{margin:var(--s-3) 0 0;padding:0;border:0}#how legend{padding:0;margin-bottom:var(--s-2);color:var(--text-2)}
+#confirm label{display:flex;gap:var(--s-3);align-items:flex-start;padding:var(--s-2) var(--s-3);border-radius:var(--r-m)}#confirm label[hidden]{display:none}
+#confirm label:hover{background:var(--hover)}#confirm label:has(:checked){background:var(--selected)}#confirm label:has(:disabled){color:var(--text-3)}
+#confirm label b{font-weight:600}#confirm small{display:block;font-size:var(--t-s);color:var(--text-2)}
+#confirm input,#apps input{flex:none;width:16px;height:16px;margin:2px 0 0;accent-color:var(--accent)}
+#confirm input:focus-visible,#apps input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#sure-row{color:var(--danger)}#similar-row{margin-top:var(--s-2)}
+button.danger{background:var(--danger);color:var(--on-accent)}
+dialog ul{max-height:28vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-m);background:var(--surface);padding:6px var(--s-3)}
+dialog li{padding:5px 0;overflow-wrap:anywhere}
+.end{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}#no{border-color:var(--edge)}
+@media(max-width:760px){
+  body{grid-template-columns:minmax(0,1fr)}
+  body.ready #menu{display:inline-flex}header h1{width:auto}
+  main,main.wide{margin-left:12px}
+  aside{position:fixed;z-index:2;inset:0 auto 0 0;width:264px;margin:0;padding:var(--s-3);border-radius:0;background:var(--raised);backdrop-filter:blur(28px) saturate(1.3);border-right:1px solid var(--line);box-shadow:0 0 40px rgb(0 0 0/.4);visibility:hidden;transform:translateX(-100%);transition:transform var(--normal) var(--ease),visibility var(--normal)}
+  aside.open{visibility:visible;transform:none;transition:transform var(--normal) var(--ease)}
+  #close-menu{display:inline-flex}
+  .row{grid-template-columns:36px minmax(0,1fr) 76px 40px}
+  .heads .place,.heads .match{display:none}
+  #hero{grid-template-columns:minmax(0,1fr);gap:var(--s-3)}#hero>svg{display:none}.closed #hero>svg{display:block}
+  #rows li{height:72px;grid-template-rows:20px 18px 22px;align-content:center;contain-intrinsic-size:auto 72px}
+  #rows li:has(:focus-visible){grid-template-rows:auto}
+  #rows input,#rows button{grid-row:1/4}#rows button{grid-column:4}
+  #rows .name{grid-area:1/2}#rows .place{grid-area:2/2/3/4;font-size:var(--t-s)}#rows .match{grid-area:3/2}#rows .size{grid-area:1/3}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}dialog[open]{animation:none}#work[aria-busy=true]::before{width:100%;animation:none}}
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v2M3 8v10a2 2 0 0 0 2 2h7M15 17l2.5 2.5L22 15"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-shortcut" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 15l6-6M10 9h5v5"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 8l6-3M12 13l9-4M12 18l8-3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+</svg>
+
+<header>
+  <button class="icon" id="menu" title="Your apps" aria-label="Your apps"><svg><use href="#i-menu"/></svg></button>
+  <h1><svg><use href="#i-mark"/></svg><span>App Cleaner</span></h1>
+  <button class="icon" id="look"><svg><use href="#i-look"/></svg></button>
+</header>
+
+<aside id="side" aria-label="Your apps" hidden>
+  <div class="head">Your apps<button class="icon" id="close-menu" title="Close" aria-label="Close list of apps"><svg><use href="#i-close"/></svg></button></div>
+  <label class="box"><svg><use href="#i-search"/></svg><input type="text" id="filter" aria-label="Search your apps" placeholder="Search apps" title="Ctrl+F, Ctrl+K or /" autocomplete="off" spellcheck="false"></label>
+  <ul id="apps"><li><p>Loading apps…</p></li></ul>
+  <div id="bulk" hidden><p id="bulk-size" role="status"></p><button class="main" id="bulk-go"><svg><use href="#i-trash"/></svg>Remove</button><button class="icon" id="bulk-clear" title="Untick all" aria-label="Untick all"><svg><use href="#i-close"/></svg></button></div>
+  <button id="storage-open"><svg><use href="#i-chart"/></svg>Storage by app</button>
+  <button id="settings" title="Opens the installed apps page in Windows Settings"><svg><use href="#i-open"/></svg>Windows app settings</button>
+  <button id="bin" title="See or restore what you removed"><svg><use href="#i-trash"/></svg>Open Recycle Bin</button>
+</aside>
+
+<main id="work" class="wide">
+  <div class="message" id="message" role="status"><svg><use id="message-icon" href="#i-mark"/></svg><h2 id="message-title">App Cleaner</h2><p id="message-text">Starting…</p><button class="main" id="message-button" hidden></button></div>
+  <div id="skeleton" aria-hidden="true" hidden></div>
+  <div id="table" hidden>
+    <div id="hero">
+      <svg><use href="#i-mark"/></svg>
+      <div><h2 id="app-name"></h2><p id="app-state"></p></div>
+      <div class="end"><button id="details" aria-expanded="false" aria-controls="rows">Show details</button><button class="main" id="uninstall"><svg><use href="#i-trash"/></svg>Uninstall</button></div>
+    </div>
+    <div class="row heads" id="heads">
+      <i></i><button data-key="name">Name</button><button data-key="place" class="place">Location</button><button data-key="size" class="size">Size</button><button data-key="match" class="match">Match</button><i></i>
+    </div>
+    <ul id="rows" aria-label="Leftovers"></ul>
+  </div>
+  <div id="storage" hidden>
+    <div id="drive"><h2 id="drive-title"></h2><div class="track"><i id="drive-bar"></i></div><p id="drive-text"></p></div>
+    <ul id="sizes" aria-label="Apps by size, biggest first"></ul>
+  </div>
+  <footer id="foot" hidden><span id="status" role="status"></span><span id="count"></span></footer>
+</main>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Move to the Recycle Bin?</h2>
+  <p id="confirm-text"></p>
+  <p id="confirm-warning" hidden></p>
+  <ul id="confirm-list"></ul>
+  <label id="similar-row"><input type="checkbox" id="similar"><span><b id="similar-text"></b><small>They are marked in the list above. Untick this to keep them.</small></span></label>
+  <fieldset id="how">
+    <legend>What should happen to these files?</legend>
+    <label><input type="radio" name="how" id="how-bin"><span><b>Move to the Recycle Bin</b><small id="how-bin-note"></small></span></label>
+    <label><input type="radio" name="how" id="how-forever"><span><b>Delete forever</b><small>Frees the space at once. Nobody can bring the files back.</small></span></label>
+    <label id="sure-row" hidden><input type="checkbox" id="sure"><span>I understand that this cannot be undone</span></label>
+  </fieldset>
+  <div class="end"><button id="no" autofocus>Cancel</button><button class="main" id="yes">Uninstall</button></div>
+</dialog>
+
+<!-- PowerShell run by the app. ps-common goes in front of each of the others. They only read, except ps-launch,
+     which starts an app's own uninstaller, and ps-delete and ps-admin, which delete what the person approved. No double quotes inside, so each passes safely as one argument. -->
+<script type="text/plain" id="ps-common">
+$ErrorActionPreference = 'SilentlyContinue'
+$skip = [Text.RegularExpressions.Regex]::new('[^\p{L}\p{Nd}]')
+# Shared or system folders that must never be offered for deletion.
+$protected = [Collections.Generic.HashSet[string]]::new([string[]]('microsoft windows packages commonfiles programs temp google intel amd nvidia nvidiacorporation dell realtek packagecache windowsapps windowsnt windowsdefender windowssecurity internetexplorer microsoftshared microsoftnet modifiablewindowsapps startmenu desktop documents templates applicationdata history connecteddevicesplatform programdata programfiles windowspowershell referenceassemblies publishers virtualstore startup accessories administrativetools systemtools regid199112commicrosoft'.Split(' ')))
+# Everyday words that many different apps use as folder names.
+$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services'.Split(' ')))
+function Get-Norm([string]$s) { $skip.Replace($s.ToLowerInvariant(), '') }
+function Get-Text([string]$s) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
+function Write-Result($value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $value))) }
+# Adds up a folder without following links.
+function Get-Size([string]$path) {
+  $total = [long]0; $todo = [Collections.Generic.Stack[string]]::new(); $todo.Push($path)
+  while ($todo.Count) { try { foreach ($e in [IO.DirectoryInfo]::new($todo.Pop()).EnumerateFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if (-not ($a -band 16)) { $total += $e.Length } elseif (-not ($a -band 1024)) { $todo.Push($e.FullName) }
+  } } catch { } }
+  return $total
+}
+# Splits an uninstall command into program and arguments.
+function Split-Command([string]$c) {
+  $c = [Environment]::ExpandEnvironmentVariables($c.Trim()); $q = [string][char]34
+  if ($c.StartsWith($q) -and $c.IndexOf($q, 1) -gt 0) { $i = $c.IndexOf($q, 1); $exe = $c.Substring(1, $i - 1); $rest = $c.Substring($i + 1) }
+  elseif ($c -match '^(.+?\.exe)(.*)$') { $exe = $matches[1]; $rest = $matches[2] }
+  else { $exe, $rest = $c.Split(' ', 2) }
+  return @($exe, ([string]$rest).Trim())
+}
+</script>
+<script type="text/plain" id="ps-apps">
+# App name without version, brackets and language, for example 7-Zip 26.06 (x64) becomes 7-Zip.
+function Get-Clean([string]$n) { ($n -replace '\([^)]*\)', '' -replace '\s+-\s+[a-z]{2}-[a-z]{2}\s*$', '' -replace '[\s\-_]+v?\d+(\.\d+)+.*$', '').Trim(' -_'.ToCharArray()) }
+$roots = @('ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ })
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$dataRoots = @($roots) + [IO.Path]::Combine([IO.Path]::GetDirectoryName($local), 'LocalLow')
+# The app's own folder: drops endings such as Application or a version number, and refuses shared folders.
+function Get-Own([string]$p) {
+  $root = $roots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') } | Select-Object -First 1
+  $parts = @($p.Substring($root.Length + 1).Split('\'))
+  while ($parts.Count -gt 1 -and ($parts[-1] -match '^[\d.]+$' -or $generic.Contains((Get-Norm $parts[-1])))) { $parts = @($parts[0..($parts.Count - 2)]) }
+  if ($parts[-1].Contains('{') -or -not (Test-Name $parts[-1])) { return }
+  $root + '\' + ($parts -join '\')
+  # Many apps keep their data at the same place in another root: Program Files\Google\Chrome and AppData\Local\Google\Chrome.
+  $rel = @($parts | Where-Object { $_ -ne 'Programs' }) -join '\'
+  foreach ($r in $dataRoots) { $r + '\' + $rel }
+  # The maker's folder too, such as BraveSoftware, if it holds nothing but this app and its updater.
+  $maker = $rel.Split('\')[0]; $leaf = Get-Norm $parts[-1]
+  if ($maker -eq $rel -or -not (Test-Name $maker)) { return }
+  foreach ($r in $dataRoots) {
+    $m = $r + '\' + $maker
+    if (-not [IO.Directory]::Exists($m)) { continue }
+    $others = @([IO.DirectoryInfo]::new($m).EnumerateDirectories() | Where-Object { $c = Get-Norm $_.Name; -not ($c.Length -ge 3 -and ($c.Contains($leaf) -or $leaf.Contains($c))) -and $c -notin 'update', 'updater', 'temp', 'crashreports', 'crashes', 'logs' })
+    if (-not $others.Count) { $m }
+  }
+}
+function Test-InRoot([string]$p) { foreach ($r in $roots) { if ($p.StartsWith($r + '\', 'OrdinalIgnoreCase')) { return $true } }; return $false }
+function Test-Name([string]$s) { $f = Get-Norm $s; return $f.Length -ge 3 -and -not $protected.Contains($f) -and -not $generic.Contains($f) }
+$apps = @{}; $used = [Collections.Generic.List[object]]::new(); $locs = [Collections.Generic.List[string]]::new(); $games = @{}; $names = [Collections.Generic.HashSet[string]]::new(); $known = [Collections.Generic.HashSet[string]]::new()
+foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64', 'Registry32') {
+  $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
+  if ($k) { foreach ($key in $k.GetSubKeyNames()) {
+    $a = $k.OpenSubKey($key)
+    $n = ([string]$a.GetValue('DisplayName')).Trim(); $cmd = [string]$a.GetValue('UninstallString')
+    if (-not $n) { continue }
+    $id = $hive + '|' + $key
+    $places = @()
+    $loc = ([string]$a.GetValue('InstallLocation')).Trim(([string][char]34 + ' \').ToCharArray())
+    if ($loc) { $places += $loc; $locs.Add($loc) }
+    if ($cmd) { $exe = (Split-Command $cmd)[0]; if ($exe.Contains('\')) { $places += $exe.Substring(0, $exe.LastIndexOf('\')) } }
+    $places = @($places | Where-Object { Test-InRoot $_ })
+    foreach ($p in $places) { $used.Add(@{ id = $id; name = $n; path = $p }) }
+    $queries = @(Get-Clean $n); $own = @()
+    foreach ($p in $places) {
+      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
+      $own += @(Get-Own $p)
+      foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }
+    }
+    # The main program's name is often its data folder: Code.exe keeps its settings in AppData\Roaming\Code.
+    $main = ([string]$a.GetValue('DisplayIcon')).Split(',')[0].Trim([char]34)
+    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and -not $protected.Contains((Get-Norm $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
+    $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
+    foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
+    foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
+    if ($cmd -and [string]$a.GetValue('SystemComponent') -ne '1' -and $null -eq $a.GetValue('ParentKeyName')) { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
+  } }
+} }
+# Taken before Store apps are added: names like Settings, Camera and Photos are also everyday folder names.
+$inUse = [Collections.Generic.HashSet[string]]::new([string[]]@($names | Where-Object { $_.Length -ge 5 -and -not $generic.Contains($_) }))
+# Apps from the Microsoft Store. Listed: those in the Start menu that Windows lets people remove.
+# Left out: the Store itself, and Claude, because this app runs inside it.
+$start = @{}; foreach ($s in Get-StartApps) { if ($s.AppID -match '^(.+)!' -and -not $start[$matches[1]]) { $start[$matches[1]] = $s.Name } }
+foreach ($x in Get-AppxPackage) {
+  foreach ($word in @($x.Name) + $x.Name.Split('.')) { [void]$known.Add((Get-Norm $word)) }
+  $n = $start[$x.PackageFamilyName]
+  if (-not $n) { continue }
+  [void]$names.Add((Get-Norm $n)); [void]$known.Add((Get-Norm $n))
+  if ($x.IsFramework -or $x.NonRemovable -or [string]$x.SignatureKind -eq 'System' -or $x.Name -in 'Claude', 'Microsoft.WindowsStore') { continue }
+  if ($apps[$n]) { $n += ' (Store)' }
+  $apps[$n] = @{ id = 'Store|' + $x.PackageFullName; name = $n; queries = @($n -replace ' \(Store\)$', ''); own = $local + '\Packages\' + $x.PackageFamilyName }
+}
+# Windows remembers programs it has run. One that is gone, and whose folder no installed app uses, was removed.
+$ran = @{}
+$mui = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache')
+if ($mui) { foreach ($v in $mui.GetValueNames()) { if ($v -match '^(.+\.exe)\.(FriendlyAppName|ApplicationCompany)$') { $p = $matches[1]; if ($matches[2] -eq 'FriendlyAppName') { $ran[$p] = [string]$mui.GetValue($v) } elseif (-not $ran[$p]) { $ran[$p] = '' } } } }
+$store = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store')
+if ($store) { foreach ($v in $store.GetValueNames()) { if ($v -like '*.exe' -and -not $ran.ContainsKey($v)) { $ran[$v] = '' } } }
+$removed = @{}
+foreach ($p in $ran.Keys) {
+  $root = $roots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') } | Sort-Object Length -Descending | Select-Object -First 1
+  if (-not $root -or [IO.File]::Exists($p)) { continue }
+  $parts = @($p.Substring($root.Length + 1).Split('\') | Where-Object { $_ -ne 'Programs' })
+  if ($parts.Count -lt 2 -or -not (Test-Name $parts[0])) { continue }
+  $folder = $parts[0]; $f = Get-Norm $folder
+  if ($names.Contains($f) -or @($used | Where-Object { ($_.path + '\') -like ('*\' + [Management.Automation.WildcardPattern]::Escape($folder) + '\*') }).Count) { continue }
+  # Use the program's own name only if it resembles the folder: helpers such as updaters have other names.
+  $title = $ran[$p]; $t = Get-Norm $title
+  if (-not $removed[$f]) { $removed[$f] = @{ id = ''; name = $folder; queries = @($folder); own = '' } }
+  if ($t.Length -ge 3 -and ($t.Contains($f) -or $f.Contains($t))) { $removed[$f].name = $title }
+}
+# Games and portable apps that Windows does not list: folders with a program in them, on any fixed drive.
+# shortcut: looks at 3000 folders at most, raise it if a very large game library is missed.
+$todo = [Collections.Generic.Queue[object]]::new(); $seen = 0
+foreach ($drive in [IO.DriveInfo]::GetDrives()) { if ($drive.IsReady -and [string]$drive.DriveType -eq 'Fixed') { $todo.Enqueue(@($drive.Name, 4)) } }
+while ($todo.Count -and $seen -lt 3000) {
+  $dir, $levels = $todo.Dequeue(); $seen++
+  try {
+    $exe = @(if ($levels -lt 4) { [IO.Directory]::EnumerateFiles($dir, '*.exe') | Select-Object -First 10 })
+    if ($exe.Count) {
+      # Listed as a game only inside a folder called Games or Steam's own, so the user's projects never show up.
+      if ($dir -match '^(.*?\\(?:(?!xbox)[^\\]*games?|steamapps\\common)\\([^\\]+))(\\|$)') {
+        $path = $matches[1]; $n = $matches[2]
+        if (-not @($locs | Where-Object { $_ -eq $path -or $_.StartsWith($path + '\', 'OrdinalIgnoreCase') }).Count) { $games[$path] = @{ id = ''; name = $n; queries = @($n); own = $path; game = $true } }
+      }
+      foreach ($title in @([IO.Path]::GetFileName($dir)) + @($exe | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_); [Diagnostics.FileVersionInfo]::GetVersionInfo($_).ProductName })) {
+        [void]$known.Add((Get-Norm $title))
+        foreach ($word in $title -split '[^\p{L}]+') { if ($word.Length -ge 5 -and $word -notin 'settings', 'saves', 'saved' -and -not $generic.Contains($word.ToLowerInvariant())) { [void]$inUse.Add($word.ToLowerInvariant()) } }
+      }
+    } elseif ($levels) {
+      foreach ($d in [IO.DirectoryInfo]::new($dir).EnumerateDirectories()) {
+        if (-not ([int]$d.Attributes -band 1028) -and -not ($levels -eq 4 -and $d.Name -match '^(windows|users|program files.*|programdata|\$.*)$')) { $todo.Enqueue(@($d.FullName, ($levels - 1))) }
+      }
+    }
+  } catch { }
+}
+# Signs that an unknown folder still matters: something that looks like saves, or a file changed in the last 14 days.
+function Get-Signs([string]$path) {
+  $saves = [IO.Path]::GetFileName($path) -match 'saves?$'; $recent = $false; $seen = 0
+  $todo = [Collections.Generic.Queue[string]]::new(); $todo.Enqueue($path)
+  while ($todo.Count -and $seen -lt 400 -and -not ($saves -and $recent)) {
+    $seen++
+    try { foreach ($e in [IO.DirectoryInfo]::new($todo.Dequeue()).EnumerateFileSystemInfos()) {
+      $a = [int]$e.Attributes
+      if ($e.Name -match '^(saves?|saved ?games?|worlds?)$|\.(sav|save)$') { $saves = $true }
+      if ($a -band 16) { if (-not ($a -band 1024)) { $todo.Enqueue($e.FullName) } }
+      elseif ($e.LastWriteTime -gt [DateTime]::Now.AddDays(-14)) { $recent = $true }
+    } } catch { }
+  }
+  return @{ saves = [bool]$saves; recent = $recent }
+}
+# Folders that no installed app seems to use. Only a guess, so the app never ticks these by itself.
+$tools = [Collections.Generic.HashSet[string]]::new([string[]]('adobe afxdata awcc backup cef comms crashdumps crashreportclient d3dscache fontconfig matplotlib neo nodegyp npm npmcache pip uv placeholdertilelogofolder squirreltemp toastnotificationmanagercompat voiceaccess speech softwaredistribution ssh usoprivate usoshared whesvc velopack dotnet uninstallinformation gamedvr elevateddiagnostics isolatedstorage nuget identities dbg peerdistrepub assembly'.Split(' ')))
+$maybe = @{}; $busy = [Collections.Generic.HashSet[string]]::new()
+foreach ($r in @($dataRoots | Where-Object { $_ -notlike '*Program Files*' }) + ($local + '\Programs')) {
+  foreach ($d in [IO.DirectoryInfo]::new($r).EnumerateDirectories()) {
+    $n = $d.Name -replace '-[0-9a-f]{8}-.*$', ''; $f = Get-Norm $n
+    if (([int]$d.Attributes -band 1024) -or -not (Test-Name $n) -or $tools.Contains($f) -or $removed[$f] -or $f -match '^(windows|microsoft|claude|dell|nvidia|intel|realtek)') { continue }
+    if (@($known | Where-Object { $_ -eq $f -or ($_.Length -ge 4 -and $f.Length -ge 4 -and ($_.Contains($f) -or $f.Contains($_))) }).Count) { continue }
+    $inside = @($d.EnumerateFileSystemInfos() | Select-Object -First 200)
+    # In use if something inside carries the name of an app or game that is still here, such as .minecraft\sklauncher.
+    if (@($inside | Where-Object { $inUse.Contains((Get-Norm ($_.Name -replace '\.\w+$', '')).TrimEnd('0123456789'.ToCharArray())) }).Count) { [void]$busy.Add($f); continue }
+    if ($inside.Count) { $s = Get-Signs $d.FullName; $old = $maybe[$f]
+      $maybe[$f] = @{ id = ''; name = $n; queries = @($n); own = ''; maybe = $true; saves = ($s.saves -or $old.saves); recent = ($s.recent -or $old.recent) } }
+  }
+}
+# How much each drive's Recycle Bin can hold. Anything bigger could only be deleted for good.
+$bins = @{}
+$volumes = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume')
+foreach ($v in Get-CimInstance Win32_Volume) { if ($v.DriveLetter) {
+  $b = if ($volumes -and $v.DeviceID -match '\{.+\}') { $volumes.OpenSubKey($matches[0]) }
+  $max = if ($b) { $b.GetValue('MaxCapacity') }
+  $bins[$v.DriveLetter] = if ($b -and $b.GetValue('NukeOnDelete') -eq 1) { 0 } elseif ($null -ne $max) { 1MB * [long]$max } else { [long]($v.Capacity * 0.05) }
+} }
+Write-Result @{ games = @($games.Values | Sort-Object { $_.name }); bins = $bins; maybe = @($maybe.Values | Where-Object { -not $busy.Contains((Get-Norm $_.name)) } | Sort-Object { $_.name }); installed = @($apps.Values | Sort-Object { $_.name }); removed = @($removed.Values); used = $used.ToArray() }
+</script>
+<script type="text/plain" id="ps-scan">
+$wanted = @((Get-Text '@QUERIES@').Split([char]10) | ForEach-Object { Get-Norm $_ } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique)
+$own = @((Get-Text '@OWN@').Split([char]10) | Where-Object { $_ })
+# 0 = no match, 1 = check first, 2 = same name (ignoring spaces, capitals and a final s)
+function Get-Match([string]$f) {
+  $best = 0
+  if ($f.Length -lt 3 -or $protected.Contains($f)) { return 0 }
+  foreach ($app in $wanted) {
+    if ($f.TrimEnd('s') -eq $app.TrimEnd('s')) { if ($generic.Contains($f)) { $best = 1 } else { return 2 } }
+    elseif ($f.Contains($app) -or ($f.Length -ge 4 -and $app.Contains($f) -and -not $generic.Contains($f))) { $best = 1 }
+  }
+  return $best
+}
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$places = [ordered]@{}
+foreach ($n in 'ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86', 'Programs', 'CommonPrograms') { $places[[Environment]::GetFolderPath($n)] = 3 }
+$places[[IO.Path]::Combine([IO.Path]::GetDirectoryName($local), 'LocalLow')] = 3
+$places[[IO.Path]::Combine($local, 'Programs')] = 3
+# On the Desktop look only at shortcuts: folders there are the user's own.
+foreach ($n in 'DesktopDirectory', 'CommonDesktopDirectory') { $places[[Environment]::GetFolderPath($n)] = 0 }
+$todo = [Collections.Generic.Stack[object]]::new()
+foreach ($p in $places.Keys) { if ($p) { $todo.Push(@($p, $places[$p])) } }
+$found = @{}
+while ($todo.Count) {
+  $dir, $levels = $todo.Pop()
+  try { foreach ($e in [IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if (-not ($a -band 16)) {
+      $m = 0
+      if ($e.Extension -eq '.lnk') { $m = Get-Match (Get-Norm ([IO.Path]::GetFileNameWithoutExtension($e.Name))) }
+      # A log counts only right inside a top folder, and if one whole part of its name is the app's name, like velopack\velopack_myapp.log
+      elseif ($levels -eq 2 -and $e.Extension -eq '.log') { foreach ($part in ($e.Name -split '[_\-. ]')) { if ((Get-Match (Get-Norm $part)) -eq 2) { $m = 2 } } }
+      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = $e.Length; file = $true } }
+    } elseif ($levels -and -not ($a -band 1024) -and -not $places.Contains($e.FullName)) {
+      $f = Get-Norm $e.Name
+      $m = Get-Match $f
+      # Inside another folder the same name may be a part of some other app, unless Windows says it is this app's own folder.
+      if ($m -eq 2 -and $levels -ne 3 -and $own -notcontains $e.FullName) { $m = 1 }
+      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = (Get-Size $e.FullName); file = $false } }
+      elseif (-not $protected.Contains($f)) { $todo.Push(@($e.FullName, ($levels - 1))) }
+    }
+  } } catch { }
+}
+foreach ($p in $own) { if ([IO.Directory]::Exists($p) -and -not ([int][IO.File]::GetAttributes($p) -band 1024)) { $found[$p] = @{ path = $p; match = 2; size = (Get-Size $p); file = $false } } }
+# Game saves, and hidden folders in the user's own folder, such as .vscode. Only suggested.
+$home1 = [Environment]::GetFolderPath('UserProfile')
+$saves = foreach ($p in ($home1 + '\Saved Games'), ([Environment]::GetFolderPath('MyDocuments') + '\My Games')) { if ([IO.Directory]::Exists($p)) { [IO.DirectoryInfo]::new($p).EnumerateDirectories() } }
+foreach ($d in @([IO.DirectoryInfo]::new($home1).EnumerateDirectories('.*')) + @($saves | Where-Object { $_ })) {
+  if ((Get-Match (Get-Norm $d.Name)) -and -not ([int]$d.Attributes -band 1024)) { $found[$d.FullName] = @{ path = $d.FullName; match = 1; size = (Get-Size $d.FullName); file = $false } }
+}
+# Skip anything that sits inside another found folder, so nothing is counted or moved twice.
+$all = @($found.Values)
+Write-Result @($all | Where-Object { $i = $_; -not @($all | Where-Object { $_.match -ge $i.match -and $i.path.StartsWith($_.path + '\', 'OrdinalIgnoreCase') }).Count })
+</script>
+<script type="text/plain" id="ps-storage">
+# Drive space, and the program files of Store apps, which live in a folder that Windows manages.
+$programs = @{}
+foreach ($x in Get-AppxPackage) { if (-not $x.IsFramework -and -not $x.NonRemovable -and $x.InstallLocation) { $programs['Store|' + $x.PackageFullName] = Get-Size $x.InstallLocation } }
+$drive = [IO.DriveInfo]::new([Environment]::GetFolderPath('Windows').Substring(0, 1))
+Write-Result @{ name = $drive.Name.TrimEnd('\'); total = $drive.TotalSize; free = $drive.AvailableFreeSpace; programs = $programs }
+</script>
+<script type="text/plain" id="ps-delete">
+# Deletes for good, only after the person chose that. Refuses Windows' own and shared folders whatever it is asked.
+$ErrorActionPreference = 'Stop'
+$keep = @('Windows', 'UserProfile', 'ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86', 'CommonProgramFiles', 'CommonProgramFilesX86', 'Programs', 'CommonPrograms', 'StartMenu', 'CommonStartMenu', 'DesktopDirectory', 'CommonDesktopDirectory', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ })
+function Test-Allowed([string]$p) {
+  if ($p -notmatch '^[A-Za-z]:\\[^\\]' -or $p -ne [IO.Path]::GetFullPath($p) -or $p.EndsWith('\')) { return $false }
+  if ($protected.Contains((Get-Norm ([IO.Path]::GetFileName($p)))) -or $p.StartsWith($keep[0] + '\', 'OrdinalIgnoreCase')) { return $false }
+  foreach ($k in $keep) { if ($k -eq $p -or $k.StartsWith($p + '\', 'OrdinalIgnoreCase')) { return $false } }
+  return $p.Split('\').Count -gt 2
+}
+# Removes a folder link itself, never what it points to.
+function Remove-Tree([string]$dir) {
+  foreach ($e in [IO.DirectoryInfo]::new($dir).GetFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if ($a -band 16) { if ($a -band 1024) { [IO.Directory]::Delete($e.FullName, $false) } else { Remove-Tree $e.FullName } }
+    else { if ($a -band 1) { [IO.File]::SetAttributes($e.FullName, 'Normal') }; [IO.File]::Delete($e.FullName) }
+  }
+  if ([int][IO.File]::GetAttributes($dir) -band 1) { [IO.File]::SetAttributes($dir, 'Directory') }
+  [IO.Directory]::Delete($dir, $false)
+}
+$out = foreach ($p in (Get-Text '@PATHS@').Split([char]10)) {
+  $problem = ''; $long = '\\?\' + $p
+  try {
+    if (-not (Test-Allowed $p)) { $problem = 'App Cleaner never deletes this folder' }
+    elseif ([IO.File]::Exists($long)) { [IO.File]::SetAttributes($long, 'Normal'); [IO.File]::Delete($long) }
+    elseif ([IO.Directory]::Exists($long)) {
+      if ([int][IO.File]::GetAttributes($long) -band 1024) { $problem = 'it is a link to another folder' }
+      else {
+        # Windows refuses to rename a folder with an open file in it, so this finds out before anything is deleted.
+        $temp = $long + '.deleting'
+        for ($try = 1; $true; $try++) { try { [IO.Directory]::Move($long, $temp); break } catch { if ($try -eq 3) { throw }; Start-Sleep 2 } }
+        try { Remove-Tree $temp } catch { if ([IO.Directory]::Exists($temp)) { [IO.Directory]::Move($temp, $long) }; throw }
+      }
+    }
+  } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $problem = if ($e -is [UnauthorizedAccessException] -or $e -is [IO.IOException]) { 'in use, or Windows did not allow it' } else { $e.Message } }
+  @{ path = $p; problem = $problem }
+}
+Write-Result @($out)
+</script>
+<script type="text/plain" id="ps-admin">
+# Runs ps-delete once more as administrator. Windows itself asks the person first.
+$run = '& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''@SCRIPT@''))))'
+try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-NonInteractive', '-Command', $run -ErrorAction Stop; Write-Result @{ ran = $true } } catch { Write-Result @{ ran = $false } }
+</script>
+<script type="text/plain" id="ps-launch">
+$ErrorActionPreference = 'Stop'
+$hive, $key = (Get-Text '@ID@').Split('|', 2)
+if ($hive -eq 'Store') {
+  try { Remove-AppxPackage -Package $key } catch { [Console]::Error.WriteLine('Windows could not uninstall it: ' + $_.Exception.Message.Split([char]10)[0].Trim()); exit 1 }
+  Write-Result @{ started = $key }; exit
+}
+$a = foreach ($view in 'Registry64', 'Registry32') { [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $key) }
+$a = @($a | Where-Object { $_ })[0]
+if (-not $a) { [Console]::Error.WriteLine('Windows no longer lists this app. Close App Cleaner and open it again.'); exit 1 }
+$cmd = [string]$a.GetValue('QuietUninstallString'); if (-not $cmd) { $cmd = [string]$a.GetValue('UninstallString') }
+$exe, $rest = Split-Command $cmd
+# Windows Installer entries often say /I (change); /X means uninstall. /passive shows progress and asks nothing.
+if ([IO.Path]::GetFileNameWithoutExtension($exe) -eq 'msiexec') { $rest = $rest -replace '^/I', '/X'; if ($rest -notmatch '/(q|passive)') { $rest += ' /passive' } }
+# Started by the Windows desktop, as from the Start menu, so its changes reach the real system and not Claude's private copy.
+$desktop = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]0, 1)
+$desktop.Document.Application.ShellExecute($exe, $rest, '', 'open', 1)
+Write-Result @{ started = $exe }
+</script>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const icon = name => { const t = document.createElement("template"); t.innerHTML = `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`; return t.content; };
+const toBase64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+const nice = n => { for (const u of ["B", "KB", "MB"]) { if (n < 1024) return `${+n.toFixed(1)} ${u}`; n /= 1024; } return `${n.toFixed(2)} GB`; };
+const plural = n => `${n} item${n === 1 ? "" : "s"}`;
+let desktop, data = null, current = null, found = [], busy = false, sort = { key: "match", down: true };
+
+// Runs one of the PowerShell scripts above and returns the list it prints.
+function powershell(script) {
+  return new Promise((done, fail) => {
+    const p = desktop.childProcess.spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+    let out = "", err = "";
+    p.stdout.on("data", t => out += t);
+    p.stderr.on("data", t => err += t);
+    p.on("error", fail);
+    p.on("close", () => {
+      try { done(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(out.trim()), c => c.charCodeAt(0))))); }
+      catch { fail(new Error(err.trim() || "Windows gave no answer")); }
+    });
+  });
+}
+
+// ---- messages ----
+function say(text, bad = false) { $("status").textContent = text; $("foot").classList.toggle("bad", bad); }
+
+// The content area shows one of these at a time.
+function show(id) { for (const n of ["message", "skeleton", "table", "storage"]) $(n).hidden = n !== id; }
+
+// Fills the content area with one message, and a button if there is something to do.
+function message(symbol, title, text, label, action) {
+  show("message");
+  $("message-icon").setAttribute("href", "#i-" + symbol);
+  $("message-title").textContent = title; $("message-text").textContent = text;
+  $("message-button").hidden = !label; $("message-button").textContent = label || "";
+  $("message-button").onclick = () => action().catch(e => { $("message-text").textContent = `That did not work: ${e.message}`; });
+}
+
+// ---- reading Windows ----
+const script = (id, values = {}) => Object.entries(values).reduce((s, [k, v]) => s.replace(`@${k}@`, toBase64(v)), $("ps-common").textContent + $(id).textContent);
+const run = (id, values) => powershell(script(id, values));
+
+async function readApps() {
+  const list = await run("ps-apps");
+  if (!list?.installed?.length) throw new Error("Windows gave an empty list of apps");
+  return list;
+}
+
+// The installed app, other than this one, that uses this path or something inside it.
+function usedBy(app, path) {
+  const p = path.toLowerCase(), overlaps = other => { const q = other.toLowerCase(); return q === p || q.startsWith(p + "\\") || p.startsWith(q + "\\"); };
+  // Also folders that belong to another app without being its program folder, such as one that two apps share.
+  return (data.used.find(u => u.id !== app.id && overlaps(u.path)) || data.installed.find(a => a.id !== app.id && a.own && a.own.split("\n").some(overlaps)))?.name;
+}
+
+const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
+// Who an item with only a similar name really belongs to: Windows, Claude, or another app whose name it carries at least as fully.
+function namedAfter(app, path) {
+  if (/^.:\\program files( \(x86\))?\\windows /i.test(path)) return "Windows";
+  if (/claude/i.test(path)) return "Claude";
+  const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.lnk$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
+  return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
+}
+// Items that carry the app's full name are picked too. Not for parts of Windows, guesses or a typed name: those need a look first.
+const similarTo = (app, name) => !app.maybe && !app.typed && !(app.id && shared.test(app.name)) && app.queries.map(norm).some(q => q.length > 3 && norm(name).includes(q));
+
+// Leaves out items inside another item of the list, so nothing counts twice.
+const outer = items => items.filter(i => !items.some(o => i.path.toLowerCase().startsWith(o.path.toLowerCase() + "\\")));
+// Windows' own estimate is used when it is larger: some program files sit in places this app does not search.
+const appSize = (app, items) => Math.max(app.estimate || 0, outer(items).reduce((n, i) => n + i.size, 0));
+
+async function scan(app) {
+  const items = await run("ps-scan", { QUERIES: app.queries.join("\n"), OWN: app.own || "" });
+  return items.map(i => {
+    const cut = i.path.lastIndexOf("\\"), owner = usedBy(app, i.path) || (i.match === 1 ? namedAfter(app, i.path) : ""), name = i.path.slice(cut + 1), similar = !owner && i.match === 1 && similarTo(app, name), big = i.size > binSize(i.path);
+    return { ...i, owner, big, name, similar, place: i.path.slice(0, cut), match: owner ? 0 : i.match, ticked: similar || !owner && i.match === 2 && !app.maybe };
+  });
+}
+
+const signs = app => [app.saves && "This seems to hold saves, such as game progress.", app.recent && "Something changed in it in the last 14 days, so it may still be in use."].filter(Boolean).join(" ");
+
+// What the Recycle Bin on this item's drive can hold.
+const binSize = path => data.bins[path.slice(0, 2).toUpperCase()] ?? Infinity;
+const everything = () => [...data.removed, ...data.maybe, ...data.games, ...data.installed];
+
+// Drivers, parts of Windows and things other apps need.
+const shared = /driver|runtime|redistributable|framework|^microsoft (windows|edge|visual c)|^(nvidia|intel|dell|alienware|xbox|realtek|dolby)\b/i;
+
+// ---- list of apps ----
+function showApps() {
+  if (!data) return;
+  const text = $("filter").value.trim().toLowerCase();
+  const list = everything().filter(a => a.name.toLowerCase().includes(text));
+  $("apps").replaceChildren(...list.map(a => {
+    const b = make("button", { type: "button", title: a.name, onclick: () => { menu(false); open(a); } }, make("span", { textContent: a.name }));
+    if (a.id && shared.test(a.name)) b.append(make("b", { className: "badge", title: "A driver, part of Windows or something other apps share", textContent: "System" }));
+    if (!a.id) b.append(make("b", { className: "badge", textContent: a.saves ? "Has saves" : a.recent ? "Used recently" : a.maybe ? "Not sure" : a.game ? "Game" : "Files left" }));
+    b.setAttribute("aria-pressed", a === current);
+    const box = make("input", { type: "checkbox", checked: picked.has(sizeKey(a)), ariaLabel: `Pick ${a.name}`, title: "Pick several apps to remove them together" });
+    box.onchange = () => { picked[box.checked ? "add" : "delete"](sizeKey(a)); showPicked(); if (box.checked) measure(a); };
+    return make("li", {}, box, b);
+  }));
+  showPicked();
+  if (!list.length) $("apps").append(make("li", {}, make("p", { textContent: "No apps match. Press Enter to search your folders for this name." })));
+}
+
+const welcome = "Pick an app to uninstall";
+async function loadApps() {
+  try {
+    const list = await readApps();
+    const removed = list.removed;
+    data = { ...list, removed: [] };
+    showApps();
+    // List a removed app only if it really left something behind.
+    for (const app of removed) {
+      if ((await scan(app).catch(() => [])).some(i => i.ticked && i.match === 2)) { data.removed.push(app); showApps(); }
+    }
+    // Only over the first message, never over something the person has opened meanwhile.
+    if (data.removed.length && !$("message").hidden && $("message-title").textContent === welcome) {
+      const names = data.removed.map(a => a.name).join(", ");
+      message("folder", data.removed.length === 1 ? "1 removed app left files behind" : `${data.removed.length} removed apps left files behind`, names + (data.maybe.length ? `. The list also shows folders that App Cleaner is not sure about.` : ""), `Show ${data.removed[0].name}`, async () => open(data.removed[0]));
+    }
+  } catch (e) {
+    $("apps").replaceChildren(make("li", {}, make("p", { textContent: "Could not list your apps." })));
+    message("search", "Could not list your apps", e.message, "Try again", loadApps);
+  }
+}
+
+function menu(on) {
+  const was = $("side").classList.contains("open");
+  $("side").classList.toggle("open", on);
+  if (on) $("filter").focus(); else if (was) $("menu").focus();
+}
+$("menu").onclick = () => menu(true);
+$("close-menu").onclick = () => menu(false);
+$("work").onclick = () => menu(false);
+$("filter").oninput = showApps;
+// Enter opens the only match, or searches the folders for a name that is not in the list.
+$("filter").onkeydown = event => {
+  if (event.key !== "Enter" || !data) return;
+  const name = $("filter").value.trim(), list = [...$("apps").querySelectorAll("button")];
+  if (list.length === 1) return list[0].click();
+  if (list.length || name.replace(/[^\p{L}\p{Nd}]/gu, "").length < 3) return;
+  menu(false); open({ id: "", name, queries: [name], own: "", typed: true });
+};
+
+// ---- one app ----
+$("uninstall").onclick = () => ask([{ app: current, items: found.filter(i => i.ticked && !i.similar), similar: found.filter(i => i.ticked && i.similar) }]);
+function setBusy(on) { $("work").ariaBusy = busy = on; $("side").inert = on; count(); }
+
+async function open(app) {
+  if (busy) return;
+  current = app; found = []; showApps(); say(`Looking for everything that belongs to ${app.name}…`);
+  setBusy(true); show("skeleton");
+  try {
+    found = await scan(app);
+    sort = { key: "match", down: true };
+    if (!app.id && !found.length) message("check", "Nothing found", `No folders or shortcuts match "${app.name}".`);
+    else { details(!!app.maybe); showRows(); }
+    say("");
+  } catch (e) { say(""); message("search", "The search did not work", e.message, "Try again", async () => open(app)); }
+  setBusy(false);
+}
+
+function details(on) {
+  $("table").classList.toggle("closed", !on);
+  $("details").ariaExpanded = on;
+  $("details").textContent = on ? "Hide details" : "Show details";
+}
+$("details").onclick = () => details($("table").classList.contains("closed"));
+
+function count() {
+  const ticked = found.filter(i => i.ticked), check = found.filter(i => i.match === 1 && !i.ticked).length;
+  const size = nice(outer(ticked).reduce((n, i) => n + i.size, 0));
+  const mine = found.filter(i => !i.owner), kept = found.filter(i => i.owner);
+  $("count").textContent = mine.length ? `${plural(mine.length)}, ${ticked.length} ticked (${size})` : "";
+  if (!current) return;
+  $("app-name").textContent = current.name;
+  const big = found.filter(i => i.big && i.match === 2 && !i.owner);
+  $("app-state").textContent = (current.game
+    ? `This game has no uninstaller, so its folder is removed (${nice(found.find(i => i.path === current.own)?.size || 0)}).${big.length ? " It is too big for the Recycle Bin, so it can only be deleted forever." : ""}`
+    : current.id
+    ? ticked.length ? `Installed. Uninstalling also removes ${plural(ticked.length)} (${size}).` : "Installed. No extra folders or shortcuts to remove."
+    : current.maybe ? `${signs(current) || "No app or game found on this laptop seems to use this, but that is a guess."} Look inside before you tick anything.`
+    : ticked.length ? `Already gone, but ${plural(ticked.length)} left behind (${size}).` : "Already gone. Tick what you want to remove in the details.")
+    + (check && !current.maybe ? ` ${check} more ${check === 1 ? "looks" : "look"} related and will be kept. Tick ${check === 1 ? "it" : "them"} in the details to remove ${check === 1 ? "it" : "them"} too.` : "")
+    + (big.length && !current.game ? ` ${plural(big.length)} too big for the Recycle Bin can only be deleted forever.` : "")
+    + (kept.length ? ` Kept: ${plural(kept.length)} used by ${[...new Set(kept.map(i => i.owner))].join(", ")}.` : "");
+  $("details").hidden = !mine.length;
+  $("uninstall").disabled = busy || !current.id && !ticked.length;
+}
+
+const showFolder = path => desktop.shell.showItemInFolder(path).catch(e => say(`Could not open it: ${e.message}`, true));
+
+function showRows() {
+  for (const b of $("heads").querySelectorAll("button")) {
+    b.querySelector("svg")?.remove();
+    b.ariaLabel = `Sort by ${b.textContent}`;
+    if (b.dataset.key === sort.key) { b.append(icon(sort.down ? "down" : "up")); b.ariaLabel += sort.down ? ", now descending" : ", now ascending"; }
+  }
+  const { key, down } = sort;
+  found.sort((a, b) => (typeof a[key] === "number" ? a[key] - b[key] : a[key].localeCompare(b[key])) * (down ? -1 : 1) || a.path.localeCompare(b.path));
+  $("rows").replaceChildren(...found.filter(i => !i.owner).map(item => {
+    const [label, why] = item.big ? ["Too big", "Too big for the Recycle Bin. It can only be deleted forever."] : item.match === 2 ? ["Same name", item.path] : item.similar ? ["Similar name", "Carries the full name of this app, so it is removed too. Untick it to keep it."] : ["Check first", "Similar name, or inside another folder. It may belong to another app."];
+    const box = make("input", { type: "checkbox", checked: item.ticked, ariaLabel: `${item.path}, ${nice(item.size)}, ${label}${label === "Same name" ? "" : ": " + why}` });
+    const row = make("li", { className: "row" + (item.ticked ? " on" : "") },
+      make("label", { title: item.path }, box,
+        make("span", { className: "name" }, icon(item.file ? "shortcut" : "folder"), make("b", { textContent: item.name })),
+        make("span", { className: "place", textContent: item.place }),
+        make("span", { className: "size", textContent: nice(item.size) }),
+        make("span", { className: "match" + (item.match === 1 && !item.similar || item.big ? " similar" : ""), title: why }, make("b", { className: "badge", textContent: label }))),
+      make("button", { type: "button", className: "icon", title: "Show in File Explorer", ariaLabel: `Show ${item.path} in File Explorer`,
+        onclick: () => showFolder(item.path) }, icon("open")));
+    box.onchange = () => { item.ticked = box.checked; row.classList.toggle("on", box.checked); count(); };
+    return row;
+  }));
+  show("table");
+  count();
+}
+
+$("heads").onclick = event => {
+  const key = event.target.closest("button")?.dataset.key;
+  if (!key) return;
+  sort = { key, down: sort.key === key ? !sort.down : key === "size" || key === "match" };
+  showRows();
+};
+
+// ---- storage ----
+const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name;
+let measuring = false;
+
+function showStorage(drive) {
+  const all = everything();
+  const list = all.map(app => ({ app, ...sizes.get(sizeKey(app)) })).filter(x => x.size).sort((a, b) => b.size - a.size);
+  const done = all.filter(a => sizes.has(sizeKey(a))).length, shared = new Map(list.flatMap(x => x.shared.map(i => [i.path, i.size])));
+  const sum = items => items.reduce((n, i) => n + i.size, 0);
+  const total = list.reduce((n, x) => n + x.size - sum(x.shared), 0) + [...shared.values()].reduce((n, s) => n + s, 0); // folders two apps share count once
+  $("drive-title").textContent = `${nice(drive.free)} free of ${nice(drive.total)} on ${drive.name}`;
+  $("drive-bar").style.width = `${100 * (1 - drive.free / drive.total)}%`;
+  $("drive-text").textContent = `The apps below use about ${nice(total)}. Space comes back when you empty the Recycle Bin.`;
+  const at = document.activeElement?.closest("#sizes button")?.dataset.key;
+  $("sizes").replaceChildren(...list.map(({ app, size }) => {
+    const bar = make("i"); bar.style.width = `${100 * size / list[0].size}%`;
+    const b = make("button", { type: "button", title: `Open ${app.name}`, ariaLabel: `${app.name}, about ${nice(size)}${app.id || app.game ? "" : ", not installed"}`, onclick: () => open(app) },
+      make("span", { className: "name", textContent: app.name }), make("span", { className: "track" }, bar), make("span", { className: "size", textContent: nice(size) }));
+    b.dataset.key = sizeKey(app);
+    return make("li", {}, b);
+  }));
+  if (at) [...$("sizes").querySelectorAll("button")].find(b => b.dataset.key === at)?.focus();
+  const unknown = done - list.length;
+  say(done < all.length ? `Measured ${done} of ${all.length} apps…` : unknown ? `${unknown} apps are not shown because their size is not known.` : "");
+}
+
+async function storage() {
+  if (busy || !data) return;
+  current = null; found = []; showApps(); count(); menu(false);
+  show("skeleton"); say("Reading your drive…");
+  try {
+    const drive = await run("ps-storage");
+    if (current || busy) return; // another app was opened meanwhile
+    show("storage"); showStorage(drive);
+    if (measuring) return;
+    measuring = true;
+    const todo = everything().filter(a => !sizes.has(sizeKey(a)));
+    await Promise.all([1, 2, 3, 4].map(async () => {
+      for (let app; app = todo.shift();) {
+        const items = await scan(app).catch(() => []), own = (app.own || "").split("\n");
+        const shared = items.filter(i => i.owner && own.includes(i.path));
+        sizes.set(sizeKey(app), { shared, size: appSize(app, [...shared, ...items.filter(i => i.similar || i.match === 2)]) + (drive.programs[app.id] || 0) });
+        if (!$("storage").hidden) showStorage(drive);
+      }
+    }));
+    measuring = false;
+  } catch (e) { say(""); message("search", "Could not measure your storage", e.message, "Try again", storage); }
+}
+$("storage-open").onclick = storage;
+
+// ---- uninstalling ----
+const wait = ms => new Promise(done => setTimeout(done, ms));
+let jobs = []; // what the question box is about: [{ app, items, similar }]
+const jobItems = j => outer($("similar").checked ? [...j.items, ...j.similar] : j.items);
+const jobSize = j => appSize(j.app, jobItems(j));
+const sizeText = size => size ? ` (${nice(size)})` : "";
+
+function ask(list) {
+  if (busy || $("confirm").open) return;
+  jobs = list; $("similar").checked = true;
+  showJobs();
+  $("confirm").showModal();
+}
+
+function showJobs() {
+  const [{ app }] = jobs, one = jobs.length === 1, items = jobs.flatMap(jobItems), big = items.filter(i => i.big), installs = jobs.some(j => j.app.id), total = sizeText(jobs.reduce((n, j) => n + jobSize(j), 0));
+  $("confirm-title").textContent = !one ? `Remove these ${jobs.length} apps${total}?` : app.id ? `Uninstall ${app.name}${total}?` : app.game || app.maybe ? `Remove ${app.name}${total}?` : `Remove what ${app.name} left behind${total}?`;
+  $("confirm-text").textContent = !items.length ? (one ? "Its own uninstaller will run." : "Their own uninstallers will run, one after the other.")
+    : installs ? `${one ? "Its own uninstaller runs" : "Their own uninstallers run, one after the other,"} first. Then everything still left from this list is removed, including settings, saved logins and other saved data:` : "This will be removed:";
+  const names = test => jobs.filter(j => test(j.app)).map(j => j.app.name).join(", ");
+  const system = names(a => a.id && shared.test(a.name)), saves = names(a => a.saves), recent = names(a => a.recent), unsure = names(a => a.maybe && !a.saves && !a.recent);
+  $("confirm-warning").textContent = [
+    system && `${system}: a driver, part of Windows or something other apps share. Only uninstall it if you are sure.`,
+    items.some(i => /\\(saved games|my games)\\/i.test(i.path)) && "The list includes game saves. Without them your progress in those games is lost.",
+    saves && `${saves}: seems to hold saves, such as game progress.`,
+    recent && `${recent}: something changed in it in the last 14 days, so it may still be in use.`,
+    unsure && `${unsure}: App Cleaner is not sure that this is a leftover. Only remove it if you know what it is.`].filter(Boolean).join("\n");
+  $("confirm-warning").hidden = !$("confirm-warning").textContent;
+  $("confirm-list").hidden = one && !items.length;
+  $("confirm-list").replaceChildren(...jobs.flatMap(j => [...one ? [] : [make("li", {}, make("b", { textContent: j.app.name + sizeText(jobSize(j)) }))], ...jobItems(j).map(i => make("li", { textContent: `${i.path} (${nice(i.size)})${i.similar ? ", similar name" : ""}` }))]));
+  $("how").hidden = !items.length;
+  const onlyBig = big.length > 0 && big.length === items.length;
+  $("how-bin").disabled = onlyBig; $("how-bin").checked = !onlyBig;
+  $("how-bin-note").textContent = onlyBig ? "Not possible: it is too big for the Recycle Bin." : big.length ? `You can restore it later. ${plural(big.length)} too big for the Recycle Bin will stay.` : "You can restore it later.";
+  $("how-forever").checked = $("sure").checked = false;
+  const similar = jobs.reduce((n, j) => n + j.similar.length, 0);
+  $("similar-row").hidden = !similar;
+  $("similar-text").textContent = `Also remove ${similar} with a similar name`;
+  choose();
+}
+$("similar").onchange = showJobs;
+
+// Deleting forever needs its own tick, so it cannot happen by pressing one button too fast.
+function choose() {
+  const forever = $("how-forever").checked;
+  $("sure-row").hidden = !forever;
+  if (!forever) $("sure").checked = false;
+  $("yes").textContent = forever ? "Delete forever" : jobs.some(j => j.app.id) ? "Uninstall" : "Remove";
+  $("yes").classList.toggle("danger", forever);
+  $("yes").disabled = forever ? !$("sure").checked : !$("how-bin").checked;
+}
+$("how").onchange = choose;
+$("no").onclick = () => $("confirm").close();
+
+// Starts the app's uninstaller and waits until Windows no longer lists the app. False means the person stopped waiting.
+async function uninstall(app, step, progress) {
+  let stopped = false;
+  message("trash", `Uninstalling ${app.name}${step}…`, `${progress} If its uninstaller opens a window, follow the steps there. The leftovers are removed when it has finished.`, "Stop waiting", async () => { stopped = true; });
+  await run("ps-launch", { ID: app.id });
+  for (let gone = 0; gone < 2;) { // seen twice, so a list read at a bad moment does not count
+    await wait(1500);
+    if (stopped) return false;
+    data = { ...await readApps(), removed: data.removed };
+    gone = [...data.installed, ...data.used].some(a => a.id === app.id) ? 0 : gone + 1;
+  }
+  return !stopped;
+}
+
+// Removes the approved items of one app. Returns how many went and what did not.
+async function clear(app, items, forever, room) {
+  const failed = [], left = [];
+  for (const i of items) {
+    if (!await desktop.fs.exists(i.path)) continue;
+    if (usedBy(app, i.path)) failed.push(`${i.path} (another app uses it)`); else left.push(i);
+  }
+  let done = 0;
+  if (forever) {
+    const PATHS = left.map(i => i.path).join("\n"), results = left.length ? await run("ps-delete", { PATHS }) : [];
+    // Outside the person's own folders, Windows may want an administrator.
+    const locked = results.filter(r => r.problem && !/^.:\\users\\(?!public\\)/i.test(r.path));
+    if (locked.length) {
+      say("Windows may ask for permission. Choose Yes to finish.");
+      await run("ps-admin", { SCRIPT: script("ps-delete", { PATHS: locked.map(r => r.path).join("\n") }) });
+      for (const r of locked) if (!await desktop.fs.exists(r.path)) r.problem = "";
+    }
+    for (const { path, problem } of results) { if (problem) failed.push(`${path} (${problem})`); else done++; }
+    return { done, failed };
+  }
+  for (const { path, size } of left) {
+    // When the Recycle Bin is full, Windows deletes its oldest items for good, so stop before this removal overfills it.
+    const drive = path.slice(0, 2).toUpperCase();
+    room[drive] ??= binSize(path);
+    if (size > room[drive]) { failed.push(`${path} (does not fit in the Recycle Bin)`); continue; }
+    for (let tries = 1; ; tries++) { // an uninstaller may still be finishing
+      try {
+        await desktop.shell.trashItem(path);
+        if (await desktop.fs.exists(path)) throw new Error("it is still there");
+        done++; room[drive] -= size; break;
+      } catch (e) {
+        if (tries === 3) { failed.push(`${path} (${e.message})`); break; }
+        await wait(2000);
+      }
+    }
+  }
+  return { done, failed };
+}
+
+$("yes").onclick = async () => {
+  if ($("yes").disabled || busy) return;
+  const list = jobs.map(j => ({ app: j.app, items: jobItems(j), size: jobSize(j) })), all = list.reduce((n, j) => n + j.size, 0), forever = $("how-forever").checked && $("sure").checked, one = list.length === 1, room = {}, failed = [], again = [];
+  const kept = one && found.some(i => i.match === 2 && !i.ticked && !list[0].items.includes(i));
+  $("confirm").close();
+  let removed = 0, freed = 0;
+  setBusy(true);
+  for (const [n, { app, items, size }] of list.entries()) {
+    const step = sizeText(size) + (one ? "" : `, ${n + 1} of ${list.length}`), progress = one ? "" : `${nice(freed)} of ${nice(all)} removed so far.`;
+    try {
+      if (app.id && !await uninstall(app, step, progress)) { failed.push(`${app.name} (still installed, you stopped waiting)`); again.push(app); continue; }
+      if (items.length) { message("trash", `Removing ${app.name}${step}…`, `${progress} ${forever ? "Deleting its files forever." : "Moving its files to the Recycle Bin."}`); say(""); }
+      const result = await clear(app, items, forever, room);
+      removed += result.done;
+      sizes.delete(sizeKey(app));
+      if (result.failed.length) {
+        const rest = app.id ? { ...app, id: "", estimate: 0 } : app;
+        failed.push(...result.failed); again.push(rest);
+        if (app.id) data.removed.unshift(rest);
+        continue;
+      }
+      freed += size;
+      if (!kept || app.id) for (const k of ["removed", "maybe", "games"]) data[k] = data[k].filter(a => sizeKey(a) !== sizeKey(app));
+    } catch (e) { failed.push(`${app.name} (${e.message})`); again.push(app); }
+  }
+  current = null; found = []; picked.clear(); pickSizes.clear();
+  const result = (freed ? `About ${nice(freed)} removed. ` : "") + (!removed ? "" : forever ? `${plural(removed)} deleted forever.` : `${plural(removed)} moved to the Recycle Bin. You can restore from there, or empty it to get the space back.`);
+  if (failed.length) {
+    message("folder", one ? `${list[0].app.name} is not fully removed` : `${list.length - again.length} of ${list.length} apps removed`, `${result} Not removed: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}. If something is in use, close it or restart your laptop first.`, "Try again",
+      async () => { if (one) return open(again[0]); for (const a of again) { picked.add(sizeKey(a)); measure(a); } showApps(); return bulk(); });
+  } else message("check", kept ? "Done" : one ? `${list[0].app.name} is gone` : `${list.length} apps are gone`, result || "Nothing was left behind.", removed && !forever ? "Open Recycle Bin" : "", openBin);
+  say(failed.length ? `Not removed: ${failed.join("; ")}` : "", failed.length > 0);
+  setBusy(false); showApps();
+};
+
+// ---- several apps at once ----
+const picked = new Set(), pickSizes = new Map(), queue = [];
+let workers = 0;
+function showPicked() {
+  const apps = everything().filter(a => picked.has(sizeKey(a))), known = apps.filter(a => pickSizes.has(sizeKey(a)));
+  const size = nice(known.reduce((n, a) => n + pickSizes.get(sizeKey(a)), 0));
+  $("bulk").hidden = !picked.size;
+  $("bulk-size").textContent = `${picked.size} selected, ${known.length < apps.length ? `${size} so far…` : `about ${size}`}`;
+  $("bulk-go").lastChild.textContent = `Remove ${picked.size} app${picked.size === 1 ? "" : "s"}`;
+}
+// Measures ticked apps in the background, three at a time.
+async function measure(app) {
+  if (pickSizes.has(sizeKey(app))) return;
+  queue.push(app);
+  if (workers === 3) return;
+  workers++;
+  for (let a; a = queue.shift();) {
+    if (!picked.has(sizeKey(a)) || pickSizes.has(sizeKey(a))) continue;
+    const items = await scan(a).catch(() => []);
+    pickSizes.set(sizeKey(a), appSize(a, items.filter(i => i.similar || i.match === 2)));
+    showPicked();
+  }
+  workers--;
+}
+$("bulk-clear").onclick = () => { picked.clear(); showApps(); $("filter").focus(); };
+$("bulk-go").onclick = () => bulk();
+
+async function bulk() {
+  if (busy) return;
+  const apps = everything().filter(a => picked.has(sizeKey(a)));
+  if (!apps.length) return;
+  menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} apps…`);
+  setBusy(true);
+  try {
+    const list = apps.map(app => ({ app })), todo = [...list];
+    // Only items with the same name, never the "Check first" ones: those need a look in the details.
+    await Promise.all([1, 2, 3, 4].map(async () => { for (let j; j = todo.shift();) { const all = await scan(j.app); j.items = all.filter(i => i.match === 2); j.similar = all.filter(i => i.similar); } }));
+    setBusy(false); say("");
+    const ready = list.filter(j => j.app.id || j.items.length || j.similar.length);
+    if (!ready.length) return message("check", "Nothing found", "These apps left nothing that can be removed.");
+    message("trash", `${plural(ready.length).replace("item", "app")} picked`, "Nothing is removed until you confirm.", "Continue", async () => ask(ready));
+    ask(ready);
+  } catch (e) { setBusy(false); say(""); message("search", "The search did not work", e.message, "Try again", bulk); }
+}
+
+const openBin = () => desktop.childProcess.exec("start shell:RecycleBinFolder");
+$("bin").onclick = () => openBin().catch(e => say(`Could not open the Recycle Bin: ${e.message}`, true));
+$("settings").onclick = () => desktop.childProcess.exec("start ms-settings:appsfeatures").catch(e => say(`Could not open Settings: ${e.message}`, true));
+
+// ---- keyboard ----
+addEventListener("keydown", event => {
+  const at = document.activeElement;
+  if ($("confirm").open || $("side").hidden) return;
+  if (event.ctrlKey && ["f", "k"].includes(event.key.toLowerCase()) || event.key === "/" && !at.matches("input[type=text]")) { event.preventDefault(); if (!busy) { menu(getComputedStyle($("menu")).display !== "none"); $("filter").select(); } }
+  else if (event.key === "Escape") menu(false);
+  else if (event.key === "Delete" && !at.matches("input[type=text]")) { if (!$("table").hidden) $("uninstall").click(); }
+  else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+    const list = at.closest("#rows, #apps, #sizes");
+    if (!list) return;
+    event.preventDefault();
+    const stops = [...list.querySelectorAll(at.matches("#apps input") || list.id === "rows" ? "input" : "button")];
+    const now = stops.indexOf(list.id === "rows" ? at.closest("li").querySelector("input") : at);
+    stops.at({ ArrowDown: Math.min(now + 1, stops.length - 1), ArrowUp: Math.max(now - 1, 0), Home: 0, End: -1 }[event.key]).focus();
+  }
+});
+
+// ---- looks ----
+const looks = ["dark", "light", "glass"];
+function setLook(look) {
+  const next = looks[(looks.indexOf(look) + 1) % looks.length];
+  document.documentElement.dataset.look = look;
+  $("look").title = $("look").ariaLabel = `Look: ${look}. Switch to ${next}.`;
+  $("look").onclick = () => { setLook(next); try { localStorage.look = next; } catch {} };
+}
+let saved; try { saved = localStorage.look; } catch {}
+setLook(looks.includes(saved) ? saved : "dark");
+
+// Placeholder rows, each a little different in length.
+$("skeleton").append(...[62, 48, 71, 55, 66, 43].map(w => { const i = make("i"); i.style.width = w + "%"; return i; }));
+
+// ---- start ----
+function drawIcon() {
+  const c = make("canvas", { width: 256, height: 256 }), g = c.getContext("2d");
+  const token = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const box = (color, x, y, w, h, r) => { g.fillStyle = color; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+  box(token("--grey-900"), 0, 0, 256, 256, 52);
+  box(token("--teal-500"), 44, 62, 84, 60, 14);
+  box(token("--teal-300"), 44, 84, 168, 116, 14);
+  g.strokeStyle = token("--teal-950"); g.lineWidth = 18; g.lineCap = g.lineJoin = "round";
+  g.beginPath(); g.moveTo(96, 144); g.lineTo(120, 168); g.lineTo(164, 118); g.stroke();
+  return c.toDataURL("image/png");
+}
+
+function offerInstall(state) {
+  if (state === "opened" || state === "cancelled") return;
+  if (state === "installed" && desktop.install.open) message("mark", "App Cleaner is installed", "Open it from here or from your Start menu.", "Open app", () => desktop.install.open().then(offerInstall));
+  else if (state === "available") message("mark", "Install App Cleaner", "Uninstall apps together with everything they leave behind. It needs its own window to look through your folders.", "Install as app", () => desktop.install.request().then(offerInstall));
+  else message("mark", "Install App Cleaner to use it", "Open this page in the Claude desktop app on Windows, then choose Install as app.");
+}
+
+function checkAccess(state) {
+  if (state === "granted") {
+    $("side").hidden = $("foot").hidden = false;
+    $("work").classList.remove("wide"); document.body.classList.add("ready");
+    message("folder", welcome, "Choose one on the left, or tick several to remove them together. Apps marked \"Files left\" are already gone, but some of their files are still here. With other labels, look inside first.");
+    loadApps(); $("filter").focus();
+  } else if (state === "prompt") {
+    message("folder", "Allow access to your app folders", "App Cleaner lists your apps, starts their uninstallers and removes what they leave behind. You choose between the Recycle Bin and deleting forever, and nothing happens until you confirm it.", "Allow access",
+      async () => checkAccess((await desktop.permissions.request(["full-access"]))["full-access"]));
+  } else if (state === "denied") {
+    message("folder", "Access is turned off", "App Cleaner can't look through your folders without it.", "Change permissions",
+      async () => { await desktop.permissions.manage(); checkAccess(await desktop.permissions.state("full-access")); });
+  } else {
+    message("folder", "Access isn't available right now", "Check that you are signed in to Claude, then try again.", "Try again",
+      async () => checkAccess(await desktop.permissions.state("full-access")));
+  }
+}
+
+async function start(old) {
+  $("filter").value = old?.filter || "";
+  window.claude?.hot?.snapshot?.(() => ({ filter: $("filter").value }));
+  desktop = await window.claude?.use("desktop");
+  if (!desktop?.fs) return offerInstall(await desktop?.install?.state());
+  desktop.app.dock.setIcon(drawIcon()).catch(console.error);
+  if (await desktop.os.platform() !== "win32") return message("mark", "Windows only", "App Cleaner works only on Windows.");
+  checkAccess(await desktop.permissions.state("full-access"));
+}
+const boot = old => start(old).catch(e => message("mark", "App Cleaner could not start", e.message));
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data);
+</script>
+</body>
+</html>
