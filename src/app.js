@@ -58,7 +58,7 @@ const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
 // Who an item with only a similar name really belongs to: Windows, Claude, or another app whose name it carries at least as fully.
 function namedAfter(app, path) {
   if (/^.:\\program files( \(x86\))?\\windows /i.test(path)) return "Windows";
-  if (/claude/i.test(path)) return "Claude";
+  if (/claude/i.test(path.replace(/^.:\\users\\[^\\]+/i, ""))) return "Claude"; // not the name of the person's own folder
   const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.lnk$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
   return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
 }
@@ -515,7 +515,7 @@ function offerInstall(state) {
   if (state === "opened" || state === "cancelled") return;
   if (state === "installed" && desktop.install.open) message("mark", "App Cleaner is installed", "Open it from here or from your Start menu.", "Open app", () => desktop.install.open().then(offerInstall));
   else if (state === "available") message("mark", "Install App Cleaner", "Uninstall apps together with everything they leave behind. It needs its own window to look through your folders.", "Install as app", () => desktop.install.request().then(offerInstall));
-  else message("mark", "Install App Cleaner to use it", "Open this page in the Claude desktop app on Windows, then choose Install as app.");
+  else message("mark", "This page can't run on its own", "On Windows 11, open Setup from the folder you downloaded. In Claude, open this page in the desktop app.");
 }
 
 function checkAccess(state) {

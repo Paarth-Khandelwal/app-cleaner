@@ -82,7 +82,7 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
     foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
     foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
-    if ($cmd -and [string]$a.GetValue('SystemComponent') -ne '1' -and $null -eq $a.GetValue('ParentKeyName')) { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
+    if ($cmd -and $key -ne 'App Cleaner' -and [string]$a.GetValue('SystemComponent') -ne '1' -and $null -eq $a.GetValue('ParentKeyName')) { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
   } }
 } }
 # Taken before Store apps are added: names like Settings, Camera and Photos are also everyday folder names.
@@ -300,6 +300,7 @@ $a = @($a | Where-Object { $_ })[0]
 if (-not $a) { [Console]::Error.WriteLine('Windows no longer lists this app. Close App Cleaner and open it again.'); exit 1 }
 $cmd = [string]$a.GetValue('QuietUninstallString'); if (-not $cmd) { $cmd = [string]$a.GetValue('UninstallString') }
 $exe, $rest = Split-Command $cmd
+if ($exe.Contains('\') -and -not [IO.File]::Exists($exe)) { [Console]::Error.WriteLine('its own uninstaller is missing. Install the app again, then uninstall it'); exit 1 }
 # Windows Installer entries often say /I (change); /X means uninstall. /passive shows progress and asks nothing.
 if ([IO.Path]::GetFileNameWithoutExtension($exe) -eq 'msiexec') { $rest = $rest -replace '^/I', '/X'; if ($rest -notmatch '/(q|passive)') { $rest += ' /passive' } }
 # Started by the Windows desktop, as from the Start menu, so its changes reach the real system and not Claude's private copy.
