@@ -35,28 +35,26 @@ Most uninstallers leave folders, settings and shortcuts on your disk. App Cleane
 - Needs an extra confirmation before deleting forever
 - Marks drivers, system parts and possible game saves with a warning
 
-## Download
+## Download and install
 
-**[Download App Cleaner (ZIP)](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip)**, then right-click the file and choose **Extract All**. You do not need a GitHub account.
+Made for Windows 11. Once downloaded, it needs no internet, no account and no other programs.
 
-| | Full app | Simple version |
-|---|---|---|
-| File | `app-cleaner.html` | `AppCleaner.pyw` |
-| You need | The [Claude](https://claude.ai) desktop app | [Python 3](https://www.python.org/downloads/) |
-| Start it | Follow the steps below | Double-click the file |
-| Features | Everything listed above | Starts an app's uninstaller, finds leftovers by name and moves them to the Recycle Bin |
+1. **[Download App Cleaner (ZIP)](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip)**.
+2. Right-click the ZIP file and choose **Extract All**.
+3. In the new folder, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**.
+4. Open **App Cleaner** from your Desktop or Start menu.
 
-The simple version does not check whether another app still uses a folder, so read its list carefully before you confirm.
+To try it without installing, run `Start-AppCleaner.ps1` the same way.
 
-## Getting started
+A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards. Windows may ask before it runs a downloaded file. On a work or school PC, scripts may be turned off.
 
-The full app runs as a desktop app inside [Claude](https://claude.ai), which gives it access to Windows.
+**To remove it:** delete both shortcuts and the folder `%LOCALAPPDATA%\Programs\App Cleaner`.
 
-1. Create a Claude artifact from `app-cleaner.html`, with desktop access turned on.
-2. Install the artifact as an app from the Claude desktop app.
-3. Open it and choose **Allow access**.
+### How it works
 
-Opened in a normal browser, the page cannot read or change your files.
+The starter shows the page in a Microsoft Edge window, or in your default browser, and does the page's work in Windows. Nothing is sent to the internet. Only your own PC can reach the page, and only with a secret address that is new at every start.
+
+The same `app-cleaner.html` also runs as a desktop app inside [Claude](https://claude.ai), but that is optional.
 
 ## Development
 
@@ -69,7 +67,10 @@ python -X utf8 src/build.py src
 This creates `app-cleaner.html`, and `mock.html`, a test page with sample data that never touches real files.
 
 ```
+Install-AppCleaner.ps1  Adds the app to the Desktop and Start menu
+Start-AppCleaner.ps1    Starts the app
 app-cleaner.html        Finished app
+app-cleaner.ico         Icon
 src/
   top.html              Page and styles
   ps.html               PowerShell scripts that read Windows and remove files

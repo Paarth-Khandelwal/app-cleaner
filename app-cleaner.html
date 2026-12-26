@@ -391,7 +391,7 @@ function Get-Signs([string]$path) {
   return @{ saves = [bool]$saves; recent = $recent }
 }
 # Folders that no installed app seems to use. Only a guess, so the app never ticks these by itself.
-$tools = [Collections.Generic.HashSet[string]]::new([string[]]('adobe afxdata awcc backup cef comms crashdumps crashreportclient d3dscache fontconfig matplotlib neo nodegyp npm npmcache pip uv placeholdertilelogofolder squirreltemp toastnotificationmanagercompat voiceaccess speech softwaredistribution ssh usoprivate usoshared whesvc velopack dotnet uninstallinformation gamedvr elevateddiagnostics isolatedstorage nuget identities dbg peerdistrepub assembly'.Split(' ')))
+$tools = [Collections.Generic.HashSet[string]]::new([string[]]('adobe afxdata appcleaner awcc backup cef comms crashdumps crashreportclient d3dscache fontconfig matplotlib neo nodegyp npm npmcache pip uv placeholdertilelogofolder squirreltemp toastnotificationmanagercompat voiceaccess speech softwaredistribution ssh usoprivate usoshared whesvc velopack dotnet uninstallinformation gamedvr elevateddiagnostics isolatedstorage nuget identities dbg peerdistrepub assembly'.Split(' ')))
 $maybe = @{}; $busy = [Collections.Generic.HashSet[string]]::new()
 foreach ($r in @($dataRoots | Where-Object { $_ -notlike '*Program Files*' }) + ($local + '\Programs')) {
   foreach ($d in [IO.DirectoryInfo]::new($r).EnumerateDirectories()) {
