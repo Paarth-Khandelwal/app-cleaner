@@ -4,6 +4,7 @@
 
 ![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D4)
 ![Built with JavaScript and PowerShell](https://img.shields.io/badge/built%20with-JavaScript%20%2B%20PowerShell-5AC8BE)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 Most uninstallers leave folders, settings and shortcuts on your disk. App Cleaner runs the app's own uninstaller, then finds and removes what is left. It shows every file first and changes nothing until you confirm.
 
@@ -86,6 +87,10 @@ test_app_cleaner.py     Test for the Python version
 ## Status
 
 Early version, developed and tested on one Windows 11 laptop. Leftovers are matched by name and location, so check the list before you confirm, especially before deleting forever.
+
+## License
+
+[MIT](LICENSE)
 
 ## Author
 
