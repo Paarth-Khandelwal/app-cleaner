@@ -1,0 +1,310 @@
+<!-- PowerShell run by the app. ps-common goes in front of each of the others. They only read, except ps-launch,
+     which starts an app's own uninstaller, and ps-delete and ps-admin, which delete what the person approved. No double quotes inside, so each passes safely as one argument. -->
+<script type="text/plain" id="ps-common">
+$ErrorActionPreference = 'SilentlyContinue'
+$skip = [Text.RegularExpressions.Regex]::new('[^\p{L}\p{Nd}]')
+# Shared or system folders that must never be offered for deletion.
+$protected = [Collections.Generic.HashSet[string]]::new([string[]]('microsoft windows packages commonfiles programs temp google intel amd nvidia nvidiacorporation dell realtek packagecache windowsapps windowsnt windowsdefender windowssecurity internetexplorer microsoftshared microsoftnet modifiablewindowsapps startmenu desktop documents templates applicationdata history connecteddevicesplatform programdata programfiles windowspowershell referenceassemblies publishers virtualstore startup accessories administrativetools systemtools regid199112commicrosoft'.Split(' ')))
+# Everyday words that many different apps use as folder names.
+$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services'.Split(' ')))
+function Get-Norm([string]$s) { $skip.Replace($s.ToLowerInvariant(), '') }
+function Get-Text([string]$s) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
+function Write-Result($value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $value))) }
+# Adds up a folder without following links.
+function Get-Size([string]$path) {
+  $total = [long]0; $todo = [Collections.Generic.Stack[string]]::new(); $todo.Push($path)
+  while ($todo.Count) { try { foreach ($e in [IO.DirectoryInfo]::new($todo.Pop()).EnumerateFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if (-not ($a -band 16)) { $total += $e.Length } elseif (-not ($a -band 1024)) { $todo.Push($e.FullName) }
+  } } catch { } }
+  return $total
+}
+# Splits an uninstall command into program and arguments.
+function Split-Command([string]$c) {
+  $c = [Environment]::ExpandEnvironmentVariables($c.Trim()); $q = [string][char]34
+  if ($c.StartsWith($q) -and $c.IndexOf($q, 1) -gt 0) { $i = $c.IndexOf($q, 1); $exe = $c.Substring(1, $i - 1); $rest = $c.Substring($i + 1) }
+  elseif ($c -match '^(.+?\.exe)(.*)$') { $exe = $matches[1]; $rest = $matches[2] }
+  else { $exe, $rest = $c.Split(' ', 2) }
+  return @($exe, ([string]$rest).Trim())
+}
+</script>
+<script type="text/plain" id="ps-apps">
+# App name without version, brackets and language, for example 7-Zip 26.06 (x64) becomes 7-Zip.
+function Get-Clean([string]$n) { ($n -replace '\([^)]*\)', '' -replace '\s+-\s+[a-z]{2}-[a-z]{2}\s*$', '' -replace '[\s\-_]+v?\d+(\.\d+)+.*$', '').Trim(' -_'.ToCharArray()) }
+$roots = @('ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ })
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$dataRoots = @($roots) + [IO.Path]::Combine([IO.Path]::GetDirectoryName($local), 'LocalLow')
+# The app's own folder: drops endings such as Application or a version number, and refuses shared folders.
+function Get-Own([string]$p) {
+  $root = $roots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') } | Select-Object -First 1
+  $parts = @($p.Substring($root.Length + 1).Split('\'))
+  while ($parts.Count -gt 1 -and ($parts[-1] -match '^[\d.]+$' -or $generic.Contains((Get-Norm $parts[-1])))) { $parts = @($parts[0..($parts.Count - 2)]) }
+  if ($parts[-1].Contains('{') -or -not (Test-Name $parts[-1])) { return }
+  $root + '\' + ($parts -join '\')
+  # Many apps keep their data at the same place in another root: Program Files\Google\Chrome and AppData\Local\Google\Chrome.
+  $rel = @($parts | Where-Object { $_ -ne 'Programs' }) -join '\'
+  foreach ($r in $dataRoots) { $r + '\' + $rel }
+  # The maker's folder too, such as BraveSoftware, if it holds nothing but this app and its updater.
+  $maker = $rel.Split('\')[0]; $leaf = Get-Norm $parts[-1]
+  if ($maker -eq $rel -or -not (Test-Name $maker)) { return }
+  foreach ($r in $dataRoots) {
+    $m = $r + '\' + $maker
+    if (-not [IO.Directory]::Exists($m)) { continue }
+    $others = @([IO.DirectoryInfo]::new($m).EnumerateDirectories() | Where-Object { $c = Get-Norm $_.Name; -not ($c.Length -ge 3 -and ($c.Contains($leaf) -or $leaf.Contains($c))) -and $c -notin 'update', 'updater', 'temp', 'crashreports', 'crashes', 'logs' })
+    if (-not $others.Count) { $m }
+  }
+}
+function Test-InRoot([string]$p) { foreach ($r in $roots) { if ($p.StartsWith($r + '\', 'OrdinalIgnoreCase')) { return $true } }; return $false }
+function Test-Name([string]$s) { $f = Get-Norm $s; return $f.Length -ge 3 -and -not $protected.Contains($f) -and -not $generic.Contains($f) }
+$apps = @{}; $used = [Collections.Generic.List[object]]::new(); $locs = [Collections.Generic.List[string]]::new(); $games = @{}; $names = [Collections.Generic.HashSet[string]]::new(); $known = [Collections.Generic.HashSet[string]]::new()
+foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64', 'Registry32') {
+  $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
+  if ($k) { foreach ($key in $k.GetSubKeyNames()) {
+    $a = $k.OpenSubKey($key)
+    $n = ([string]$a.GetValue('DisplayName')).Trim(); $cmd = [string]$a.GetValue('UninstallString')
+    if (-not $n) { continue }
+    $id = $hive + '|' + $key
+    $places = @()
+    $loc = ([string]$a.GetValue('InstallLocation')).Trim(([string][char]34 + ' \').ToCharArray())
+    if ($loc) { $places += $loc; $locs.Add($loc) }
+    if ($cmd) { $exe = (Split-Command $cmd)[0]; if ($exe.Contains('\')) { $places += $exe.Substring(0, $exe.LastIndexOf('\')) } }
+    $places = @($places | Where-Object { Test-InRoot $_ })
+    foreach ($p in $places) { $used.Add(@{ id = $id; name = $n; path = $p }) }
+    $queries = @(Get-Clean $n); $own = @()
+    foreach ($p in $places) {
+      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
+      $own += @(Get-Own $p)
+      foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }
+    }
+    # The main program's name is often its data folder: Code.exe keeps its settings in AppData\Roaming\Code.
+    $main = ([string]$a.GetValue('DisplayIcon')).Split(',')[0].Trim([char]34)
+    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and -not $protected.Contains((Get-Norm $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
+    $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
+    foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
+    foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
+    if ($cmd -and [string]$a.GetValue('SystemComponent') -ne '1' -and $null -eq $a.GetValue('ParentKeyName')) { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
+  } }
+} }
+# Taken before Store apps are added: names like Settings, Camera and Photos are also everyday folder names.
+$inUse = [Collections.Generic.HashSet[string]]::new([string[]]@($names | Where-Object { $_.Length -ge 5 -and -not $generic.Contains($_) }))
+# Apps from the Microsoft Store. Listed: those in the Start menu that Windows lets people remove.
+# Left out: the Store itself, and Claude, because this app runs inside it.
+$start = @{}; foreach ($s in Get-StartApps) { if ($s.AppID -match '^(.+)!' -and -not $start[$matches[1]]) { $start[$matches[1]] = $s.Name } }
+foreach ($x in Get-AppxPackage) {
+  foreach ($word in @($x.Name) + $x.Name.Split('.')) { [void]$known.Add((Get-Norm $word)) }
+  $n = $start[$x.PackageFamilyName]
+  if (-not $n) { continue }
+  [void]$names.Add((Get-Norm $n)); [void]$known.Add((Get-Norm $n))
+  if ($x.IsFramework -or $x.NonRemovable -or [string]$x.SignatureKind -eq 'System' -or $x.Name -in 'Claude', 'Microsoft.WindowsStore') { continue }
+  if ($apps[$n]) { $n += ' (Store)' }
+  $apps[$n] = @{ id = 'Store|' + $x.PackageFullName; name = $n; queries = @($n -replace ' \(Store\)$', ''); own = $local + '\Packages\' + $x.PackageFamilyName }
+}
+# Windows remembers programs it has run. One that is gone, and whose folder no installed app uses, was removed.
+$ran = @{}
+$mui = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache')
+if ($mui) { foreach ($v in $mui.GetValueNames()) { if ($v -match '^(.+\.exe)\.(FriendlyAppName|ApplicationCompany)$') { $p = $matches[1]; if ($matches[2] -eq 'FriendlyAppName') { $ran[$p] = [string]$mui.GetValue($v) } elseif (-not $ran[$p]) { $ran[$p] = '' } } } }
+$store = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store')
+if ($store) { foreach ($v in $store.GetValueNames()) { if ($v -like '*.exe' -and -not $ran.ContainsKey($v)) { $ran[$v] = '' } } }
+$removed = @{}
+foreach ($p in $ran.Keys) {
+  $root = $roots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') } | Sort-Object Length -Descending | Select-Object -First 1
+  if (-not $root -or [IO.File]::Exists($p)) { continue }
+  $parts = @($p.Substring($root.Length + 1).Split('\') | Where-Object { $_ -ne 'Programs' })
+  if ($parts.Count -lt 2 -or -not (Test-Name $parts[0])) { continue }
+  $folder = $parts[0]; $f = Get-Norm $folder
+  if ($names.Contains($f) -or @($used | Where-Object { ($_.path + '\') -like ('*\' + [Management.Automation.WildcardPattern]::Escape($folder) + '\*') }).Count) { continue }
+  # Use the program's own name only if it resembles the folder: helpers such as updaters have other names.
+  $title = $ran[$p]; $t = Get-Norm $title
+  if (-not $removed[$f]) { $removed[$f] = @{ id = ''; name = $folder; queries = @($folder); own = '' } }
+  if ($t.Length -ge 3 -and ($t.Contains($f) -or $f.Contains($t))) { $removed[$f].name = $title }
+}
+# Games and portable apps that Windows does not list: folders with a program in them, on any fixed drive.
+# shortcut: looks at 3000 folders at most, raise it if a very large game library is missed.
+$todo = [Collections.Generic.Queue[object]]::new(); $seen = 0
+foreach ($drive in [IO.DriveInfo]::GetDrives()) { if ($drive.IsReady -and [string]$drive.DriveType -eq 'Fixed') { $todo.Enqueue(@($drive.Name, 4)) } }
+while ($todo.Count -and $seen -lt 3000) {
+  $dir, $levels = $todo.Dequeue(); $seen++
+  try {
+    $exe = @(if ($levels -lt 4) { [IO.Directory]::EnumerateFiles($dir, '*.exe') | Select-Object -First 10 })
+    if ($exe.Count) {
+      # Listed as a game only inside a folder called Games or Steam's own, so the user's projects never show up.
+      if ($dir -match '^(.*?\\(?:(?!xbox)[^\\]*games?|steamapps\\common)\\([^\\]+))(\\|$)') {
+        $path = $matches[1]; $n = $matches[2]
+        if (-not @($locs | Where-Object { $_ -eq $path -or $_.StartsWith($path + '\', 'OrdinalIgnoreCase') }).Count) { $games[$path] = @{ id = ''; name = $n; queries = @($n); own = $path; game = $true } }
+      }
+      foreach ($title in @([IO.Path]::GetFileName($dir)) + @($exe | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_); [Diagnostics.FileVersionInfo]::GetVersionInfo($_).ProductName })) {
+        [void]$known.Add((Get-Norm $title))
+        foreach ($word in $title -split '[^\p{L}]+') { if ($word.Length -ge 5 -and $word -notin 'settings', 'saves', 'saved' -and -not $generic.Contains($word.ToLowerInvariant())) { [void]$inUse.Add($word.ToLowerInvariant()) } }
+      }
+    } elseif ($levels) {
+      foreach ($d in [IO.DirectoryInfo]::new($dir).EnumerateDirectories()) {
+        if (-not ([int]$d.Attributes -band 1028) -and -not ($levels -eq 4 -and $d.Name -match '^(windows|users|program files.*|programdata|\$.*)$')) { $todo.Enqueue(@($d.FullName, ($levels - 1))) }
+      }
+    }
+  } catch { }
+}
+# Signs that an unknown folder still matters: something that looks like saves, or a file changed in the last 14 days.
+function Get-Signs([string]$path) {
+  $saves = [IO.Path]::GetFileName($path) -match 'saves?$'; $recent = $false; $seen = 0
+  $todo = [Collections.Generic.Queue[string]]::new(); $todo.Enqueue($path)
+  while ($todo.Count -and $seen -lt 400 -and -not ($saves -and $recent)) {
+    $seen++
+    try { foreach ($e in [IO.DirectoryInfo]::new($todo.Dequeue()).EnumerateFileSystemInfos()) {
+      $a = [int]$e.Attributes
+      if ($e.Name -match '^(saves?|saved ?games?|worlds?)$|\.(sav|save)$') { $saves = $true }
+      if ($a -band 16) { if (-not ($a -band 1024)) { $todo.Enqueue($e.FullName) } }
+      elseif ($e.LastWriteTime -gt [DateTime]::Now.AddDays(-14)) { $recent = $true }
+    } } catch { }
+  }
+  return @{ saves = [bool]$saves; recent = $recent }
+}
+# Folders that no installed app seems to use. Only a guess, so the app never ticks these by itself.
+$tools = [Collections.Generic.HashSet[string]]::new([string[]]('adobe afxdata awcc backup cef comms crashdumps crashreportclient d3dscache fontconfig matplotlib neo nodegyp npm npmcache pip uv placeholdertilelogofolder squirreltemp toastnotificationmanagercompat voiceaccess speech softwaredistribution ssh usoprivate usoshared whesvc velopack dotnet uninstallinformation gamedvr elevateddiagnostics isolatedstorage nuget identities dbg peerdistrepub assembly'.Split(' ')))
+$maybe = @{}; $busy = [Collections.Generic.HashSet[string]]::new()
+foreach ($r in @($dataRoots | Where-Object { $_ -notlike '*Program Files*' }) + ($local + '\Programs')) {
+  foreach ($d in [IO.DirectoryInfo]::new($r).EnumerateDirectories()) {
+    $n = $d.Name -replace '-[0-9a-f]{8}-.*$', ''; $f = Get-Norm $n
+    if (([int]$d.Attributes -band 1024) -or -not (Test-Name $n) -or $tools.Contains($f) -or $removed[$f] -or $f -match '^(windows|microsoft|claude|dell|nvidia|intel|realtek)') { continue }
+    if (@($known | Where-Object { $_ -eq $f -or ($_.Length -ge 4 -and $f.Length -ge 4 -and ($_.Contains($f) -or $f.Contains($_))) }).Count) { continue }
+    $inside = @($d.EnumerateFileSystemInfos() | Select-Object -First 200)
+    # In use if something inside carries the name of an app or game that is still here, such as .minecraft\sklauncher.
+    if (@($inside | Where-Object { $inUse.Contains((Get-Norm ($_.Name -replace '\.\w+$', '')).TrimEnd('0123456789'.ToCharArray())) }).Count) { [void]$busy.Add($f); continue }
+    if ($inside.Count) { $s = Get-Signs $d.FullName; $old = $maybe[$f]
+      $maybe[$f] = @{ id = ''; name = $n; queries = @($n); own = ''; maybe = $true; saves = ($s.saves -or $old.saves); recent = ($s.recent -or $old.recent) } }
+  }
+}
+# How much each drive's Recycle Bin can hold. Anything bigger could only be deleted for good.
+$bins = @{}
+$volumes = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume')
+foreach ($v in Get-CimInstance Win32_Volume) { if ($v.DriveLetter) {
+  $b = if ($volumes -and $v.DeviceID -match '\{.+\}') { $volumes.OpenSubKey($matches[0]) }
+  $max = if ($b) { $b.GetValue('MaxCapacity') }
+  $bins[$v.DriveLetter] = if ($b -and $b.GetValue('NukeOnDelete') -eq 1) { 0 } elseif ($null -ne $max) { 1MB * [long]$max } else { [long]($v.Capacity * 0.05) }
+} }
+Write-Result @{ games = @($games.Values | Sort-Object { $_.name }); bins = $bins; maybe = @($maybe.Values | Where-Object { -not $busy.Contains((Get-Norm $_.name)) } | Sort-Object { $_.name }); installed = @($apps.Values | Sort-Object { $_.name }); removed = @($removed.Values); used = $used.ToArray() }
+</script>
+<script type="text/plain" id="ps-scan">
+$wanted = @((Get-Text '@QUERIES@').Split([char]10) | ForEach-Object { Get-Norm $_ } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique)
+$own = @((Get-Text '@OWN@').Split([char]10) | Where-Object { $_ })
+# 0 = no match, 1 = check first, 2 = same name (ignoring spaces, capitals and a final s)
+function Get-Match([string]$f) {
+  $best = 0
+  if ($f.Length -lt 3 -or $protected.Contains($f)) { return 0 }
+  foreach ($app in $wanted) {
+    if ($f.TrimEnd('s') -eq $app.TrimEnd('s')) { if ($generic.Contains($f)) { $best = 1 } else { return 2 } }
+    elseif ($f.Contains($app) -or ($f.Length -ge 4 -and $app.Contains($f) -and -not $generic.Contains($f))) { $best = 1 }
+  }
+  return $best
+}
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$places = [ordered]@{}
+foreach ($n in 'ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86', 'Programs', 'CommonPrograms') { $places[[Environment]::GetFolderPath($n)] = 3 }
+$places[[IO.Path]::Combine([IO.Path]::GetDirectoryName($local), 'LocalLow')] = 3
+$places[[IO.Path]::Combine($local, 'Programs')] = 3
+# On the Desktop look only at shortcuts: folders there are the user's own.
+foreach ($n in 'DesktopDirectory', 'CommonDesktopDirectory') { $places[[Environment]::GetFolderPath($n)] = 0 }
+$todo = [Collections.Generic.Stack[object]]::new()
+foreach ($p in $places.Keys) { if ($p) { $todo.Push(@($p, $places[$p])) } }
+$found = @{}
+while ($todo.Count) {
+  $dir, $levels = $todo.Pop()
+  try { foreach ($e in [IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if (-not ($a -band 16)) {
+      $m = 0
+      if ($e.Extension -eq '.lnk') { $m = Get-Match (Get-Norm ([IO.Path]::GetFileNameWithoutExtension($e.Name))) }
+      # A log counts only right inside a top folder, and if one whole part of its name is the app's name, like velopack\velopack_myapp.log
+      elseif ($levels -eq 2 -and $e.Extension -eq '.log') { foreach ($part in ($e.Name -split '[_\-. ]')) { if ((Get-Match (Get-Norm $part)) -eq 2) { $m = 2 } } }
+      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = $e.Length; file = $true } }
+    } elseif ($levels -and -not ($a -band 1024) -and -not $places.Contains($e.FullName)) {
+      $f = Get-Norm $e.Name
+      $m = Get-Match $f
+      # Inside another folder the same name may be a part of some other app, unless Windows says it is this app's own folder.
+      if ($m -eq 2 -and $levels -ne 3 -and $own -notcontains $e.FullName) { $m = 1 }
+      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = (Get-Size $e.FullName); file = $false } }
+      elseif (-not $protected.Contains($f)) { $todo.Push(@($e.FullName, ($levels - 1))) }
+    }
+  } } catch { }
+}
+foreach ($p in $own) { if ([IO.Directory]::Exists($p) -and -not ([int][IO.File]::GetAttributes($p) -band 1024)) { $found[$p] = @{ path = $p; match = 2; size = (Get-Size $p); file = $false } } }
+# Game saves, and hidden folders in the user's own folder, such as .vscode. Only suggested.
+$home1 = [Environment]::GetFolderPath('UserProfile')
+$saves = foreach ($p in ($home1 + '\Saved Games'), ([Environment]::GetFolderPath('MyDocuments') + '\My Games')) { if ([IO.Directory]::Exists($p)) { [IO.DirectoryInfo]::new($p).EnumerateDirectories() } }
+foreach ($d in @([IO.DirectoryInfo]::new($home1).EnumerateDirectories('.*')) + @($saves | Where-Object { $_ })) {
+  if ((Get-Match (Get-Norm $d.Name)) -and -not ([int]$d.Attributes -band 1024)) { $found[$d.FullName] = @{ path = $d.FullName; match = 1; size = (Get-Size $d.FullName); file = $false } }
+}
+# Skip anything that sits inside another found folder, so nothing is counted or moved twice.
+$all = @($found.Values)
+Write-Result @($all | Where-Object { $i = $_; -not @($all | Where-Object { $_.match -ge $i.match -and $i.path.StartsWith($_.path + '\', 'OrdinalIgnoreCase') }).Count })
+</script>
+<script type="text/plain" id="ps-storage">
+# Drive space, and the program files of Store apps, which live in a folder that Windows manages.
+$programs = @{}
+foreach ($x in Get-AppxPackage) { if (-not $x.IsFramework -and -not $x.NonRemovable -and $x.InstallLocation) { $programs['Store|' + $x.PackageFullName] = Get-Size $x.InstallLocation } }
+$drive = [IO.DriveInfo]::new([Environment]::GetFolderPath('Windows').Substring(0, 1))
+Write-Result @{ name = $drive.Name.TrimEnd('\'); total = $drive.TotalSize; free = $drive.AvailableFreeSpace; programs = $programs }
+</script>
+<script type="text/plain" id="ps-delete">
+# Deletes for good, only after the person chose that. Refuses Windows' own and shared folders whatever it is asked.
+$ErrorActionPreference = 'Stop'
+$keep = @('Windows', 'UserProfile', 'ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86', 'CommonProgramFiles', 'CommonProgramFilesX86', 'Programs', 'CommonPrograms', 'StartMenu', 'CommonStartMenu', 'DesktopDirectory', 'CommonDesktopDirectory', 'MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ })
+function Test-Allowed([string]$p) {
+  if ($p -notmatch '^[A-Za-z]:\\[^\\]' -or $p -ne [IO.Path]::GetFullPath($p) -or $p.EndsWith('\')) { return $false }
+  if ($protected.Contains((Get-Norm ([IO.Path]::GetFileName($p)))) -or $p.StartsWith($keep[0] + '\', 'OrdinalIgnoreCase')) { return $false }
+  foreach ($k in $keep) { if ($k -eq $p -or $k.StartsWith($p + '\', 'OrdinalIgnoreCase')) { return $false } }
+  return $p.Split('\').Count -gt 2
+}
+# Removes a folder link itself, never what it points to.
+function Remove-Tree([string]$dir) {
+  foreach ($e in [IO.DirectoryInfo]::new($dir).GetFileSystemInfos()) {
+    $a = [int]$e.Attributes
+    if ($a -band 16) { if ($a -band 1024) { [IO.Directory]::Delete($e.FullName, $false) } else { Remove-Tree $e.FullName } }
+    else { if ($a -band 1) { [IO.File]::SetAttributes($e.FullName, 'Normal') }; [IO.File]::Delete($e.FullName) }
+  }
+  if ([int][IO.File]::GetAttributes($dir) -band 1) { [IO.File]::SetAttributes($dir, 'Directory') }
+  [IO.Directory]::Delete($dir, $false)
+}
+$out = foreach ($p in (Get-Text '@PATHS@').Split([char]10)) {
+  $problem = ''; $long = '\\?\' + $p
+  try {
+    if (-not (Test-Allowed $p)) { $problem = 'App Cleaner never deletes this folder' }
+    elseif ([IO.File]::Exists($long)) { [IO.File]::SetAttributes($long, 'Normal'); [IO.File]::Delete($long) }
+    elseif ([IO.Directory]::Exists($long)) {
+      if ([int][IO.File]::GetAttributes($long) -band 1024) { $problem = 'it is a link to another folder' }
+      else {
+        # Windows refuses to rename a folder with an open file in it, so this finds out before anything is deleted.
+        $temp = $long + '.deleting'
+        for ($try = 1; $true; $try++) { try { [IO.Directory]::Move($long, $temp); break } catch { if ($try -eq 3) { throw }; Start-Sleep 2 } }
+        try { Remove-Tree $temp } catch { if ([IO.Directory]::Exists($temp)) { [IO.Directory]::Move($temp, $long) }; throw }
+      }
+    }
+  } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $problem = if ($e -is [UnauthorizedAccessException] -or $e -is [IO.IOException]) { 'in use, or Windows did not allow it' } else { $e.Message } }
+  @{ path = $p; problem = $problem }
+}
+Write-Result @($out)
+</script>
+<script type="text/plain" id="ps-admin">
+# Runs ps-delete once more as administrator. Windows itself asks the person first.
+$run = '& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''@SCRIPT@''))))'
+try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-NonInteractive', '-Command', $run -ErrorAction Stop; Write-Result @{ ran = $true } } catch { Write-Result @{ ran = $false } }
+</script>
+<script type="text/plain" id="ps-launch">
+$ErrorActionPreference = 'Stop'
+$hive, $key = (Get-Text '@ID@').Split('|', 2)
+if ($hive -eq 'Store') {
+  try { Remove-AppxPackage -Package $key } catch { [Console]::Error.WriteLine('Windows could not uninstall it: ' + $_.Exception.Message.Split([char]10)[0].Trim()); exit 1 }
+  Write-Result @{ started = $key }; exit
+}
+$a = foreach ($view in 'Registry64', 'Registry32') { [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $key) }
+$a = @($a | Where-Object { $_ })[0]
+if (-not $a) { [Console]::Error.WriteLine('Windows no longer lists this app. Close App Cleaner and open it again.'); exit 1 }
+$cmd = [string]$a.GetValue('QuietUninstallString'); if (-not $cmd) { $cmd = [string]$a.GetValue('UninstallString') }
+$exe, $rest = Split-Command $cmd
+# Windows Installer entries often say /I (change); /X means uninstall. /passive shows progress and asks nothing.
+if ([IO.Path]::GetFileNameWithoutExtension($exe) -eq 'msiexec') { $rest = $rest -replace '^/I', '/X'; if ($rest -notmatch '/(q|passive)') { $rest += ' /passive' } }
+# Started by the Windows desktop, as from the Start menu, so its changes reach the real system and not Claude's private copy.
+$desktop = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, 0, 8, [ref]0, 1)
+$desktop.Document.Application.ShellExecute($exe, $rest, '', 'open', 1)
+Write-Result @{ started = $exe }
+</script>
+

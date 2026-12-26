@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>App Cleaner</title>
+<meta name="claude:search" content="A Windows desktop app that uninstalls programs and moves the folders and shortcuts they leave behind to the Recycle Bin. A person picks an app in the sidebar, including ones already gone that left files, and confirms once. Locations and sizes are in a details list. Dense desktop layout with dark, light and glass looks. Also called an uninstaller helper or leftover cleaner.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+/* 1. Primitives: raw values. Only the two layers below use them. */
+:root{
+  --teal-300:#5CC8BE;--teal-500:#2F8F86;--teal-700:#0B6B63;--teal-950:#06211E;
+  --grey-0:#FFF;--grey-50:#F7F8FA;--grey-100:#EEF0F3;--grey-150:#E6E9EE;--grey-300:#B6BAC2;--grey-400:#9CA2AD;--grey-500:#777E8A;
+  --grey-600:#5F6570;--grey-700:#4E545E;--grey-800:#31353C;--grey-850:#282B30;--grey-900:#1E2024;--grey-950:#17181B;--ink-light:#F2F3F5;--ink-dark:#15171A;
+  --amber-300:#F2BE7C;--amber-800:#8A4B00;--red-300:#FF9AA2;--red-700:#B3261E;--navy:#1B3358;--pine:#0E4642;--plum:#40284C;
+  --s-2:8px;--s-3:12px;--s-4:16px;--s-5:24px;
+  --r-s:6px;--r-m:8px;--r-l:12px;
+  --t-s:12px;--t-m:14px;--t-l:20px;
+  --quick:120ms;--normal:180ms;--ease:cubic-bezier(.16,1,.3,1);
+}
+/* 2. Meaning: one set per look */
+:root{color-scheme:dark;--backdrop:var(--grey-950);--surface:var(--grey-900);--panel:transparent;--panel-line:transparent;--raised:var(--grey-850);--field:var(--grey-850);--selected:var(--grey-800);--hover:rgb(255 255 255/.05);--press:rgb(255 255 255/.09);--line:rgb(255 255 255/.09);--edge:var(--grey-500);--text:var(--ink-light);--text-2:var(--grey-300);--text-3:var(--grey-400);--accent:var(--teal-300);--on-accent:var(--teal-950);--warn:var(--amber-300);--danger:var(--red-300)}
+:root[data-look=light]{color-scheme:light;--backdrop:var(--grey-100);--surface:var(--grey-0);--raised:var(--grey-50);--field:var(--grey-0);--selected:var(--grey-150);--hover:rgb(0 0 0/.04);--press:rgb(0 0 0/.07);--line:rgb(0 0 0/.10);--text:var(--ink-dark);--text-2:var(--grey-700);--text-3:var(--grey-600);--accent:var(--teal-700);--on-accent:var(--grey-0);--warn:var(--amber-800);--danger:var(--red-700)}
+:root[data-look=glass]{--backdrop:radial-gradient(60% 80% at 8% 0%,var(--pine),transparent),radial-gradient(60% 80% at 100% 12%,var(--navy),transparent),radial-gradient(70% 70% at 60% 110%,var(--plum),transparent),var(--grey-950);--surface:color-mix(in srgb,var(--grey-900) 86%,transparent);--panel:color-mix(in srgb,var(--grey-900) 60%,transparent);--panel-line:rgb(255 255 255/.10);--raised:color-mix(in srgb,var(--grey-850) 88%,transparent);--field:rgb(0 0 0/.28);--text-3:var(--grey-300);--selected:rgb(255 255 255/.11);--line:rgb(255 255 255/.12)}
+@media(prefers-reduced-transparency:reduce){:root[data-look=glass]{--backdrop:var(--grey-950);--surface:var(--grey-900);--panel:var(--grey-900);--raised:var(--grey-850);--field:var(--grey-850);--selected:var(--grey-800)}}
+/* 3. Components */
+:root{--control-h:32px;--row-h:30px;--side-w:240px;--button-bg:var(--accent);--button-text:var(--on-accent);--badge-bg:color-mix(in srgb,currentColor 10%,transparent);--folder:var(--warn)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--backdrop);color:var(--text);font:var(--t-m)/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:grid;grid-template:52px minmax(0,1fr)/var(--side-w) minmax(0,1fr)}
+h1,h2,p,ul{margin:0;padding:0}ul{list-style:none}
+h2{font-size:var(--t-l);font-weight:600}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);height:var(--control-h);padding:0 var(--s-3);border:1px solid transparent;border-radius:var(--r-s);background:none;cursor:pointer;transition:background var(--quick),transform var(--quick)}
+button:hover{background:var(--hover)}button:active{background:var(--press)}
+button:disabled{color:var(--text-3);cursor:default;background:none}
+button.icon{width:var(--control-h);padding:0}button.icon svg{width:18px;height:18px}
+button.main{background:var(--button-bg);color:var(--button-text);font-weight:600}
+button.main:hover{filter:brightness(1.08)}
+button.main:active:enabled,button.icon:active{transform:scale(.98)}
+button.main:disabled{background:var(--raised);color:var(--text-3);filter:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.box{position:relative;display:block}
+.box svg{position:absolute;left:10px;top:8px;color:var(--text-3);pointer-events:none}
+.box input{width:100%;height:var(--control-h);padding:0 10px 0 34px;background:var(--field);border:1px solid var(--line);border-bottom-color:var(--edge);border-radius:var(--r-s)}
+::placeholder{color:var(--text-3);opacity:1}
+/* top bar */
+header{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px}
+header h1{font-size:var(--t-m);font-weight:600;display:flex;align-items:center;gap:10px;width:220px}
+header h1 svg{width:20px;height:20px;color:var(--accent)}
+#look{margin-left:auto}#menu{display:none}
+/* sidebar */
+aside[inert]{opacity:.6}
+aside{display:flex;flex-direction:column;gap:var(--s-2);margin:0 0 var(--s-3) var(--s-3);padding:var(--s-2);min-height:0;background:var(--panel);border:1px solid var(--panel-line);border-radius:var(--r-l)}
+.head{display:flex;align-items:center;justify-content:space-between;height:28px;padding-left:var(--s-2);font-size:var(--t-s);font-weight:600;color:var(--text-2)}
+#close-menu{display:none}
+#apps{flex:1;overflow-y:auto;min-height:0;padding:2px}
+#apps li{display:flex;align-items:center;gap:2px}#apps input{margin:0 2px 0 6px}
+#bulk{display:flex;flex-wrap:wrap;gap:var(--s-2)}#bulk[hidden]{display:none}#bulk-go{flex:1}#bulk-size{width:100%;padding:0 var(--s-2);font-size:var(--t-s);color:var(--text-2)}
+#apps button{position:relative;flex:1;min-width:0;height:var(--row-h);justify-content:flex-start;text-align:left;padding:0 10px}
+#apps span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#apps .badge{flex:none;color:var(--warn)}
+#apps button[aria-pressed=true]{background:var(--selected)}
+#apps button[aria-pressed=true]::before{content:"";position:absolute;left:0;top:7px;height:16px;width:3px;border-radius:2px;background:var(--accent)}
+#apps p{padding:6px 10px;color:var(--text-3)}
+#storage-open,#settings,#bin{justify-content:flex-start;padding:0 10px}
+/* content card */
+main{display:flex;flex-direction:column;min-height:0;margin:0 var(--s-3) var(--s-3) var(--s-2);background:var(--surface);border:1px solid var(--line);border-radius:var(--r-l);overflow:hidden}
+main.wide{grid-column:1/-1;margin-left:12px}
+#table{flex:1;min-height:0;display:flex;flex-direction:column}
+#hero{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s-4);align-items:center;padding:var(--s-4) var(--s-5);border-bottom:1px solid var(--line)}
+#hero>svg{width:32px;height:32px;stroke-width:1.5;color:var(--accent)}
+#hero h2{overflow-wrap:anywhere;margin-bottom:4px}#hero p{color:var(--text-2)}#hero .end{margin:0}
+#storage{flex:1;min-height:0;display:flex;flex-direction:column}
+#storage[hidden]{display:none}
+#drive{flex:none;display:grid;gap:var(--s-2);padding:var(--s-4) var(--s-5);border-bottom:1px solid var(--line)}#drive p{color:var(--text-2)}
+.track{display:block;height:8px;background:var(--hover);border-radius:4px;overflow:hidden}.track i{display:block;height:100%;min-width:2px;background:var(--accent);border-radius:0 4px 4px 0}
+#sizes{flex:1;min-height:0;overflow:auto;margin:0;padding:6px;list-style:none}
+#sizes button{width:100%;height:var(--row-h);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 80px;gap:var(--s-3);align-items:center;text-align:left}
+#sizes .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#sizes .size{text-align:right;color:var(--text-2);font-variant-numeric:tabular-nums}
+#details{border-color:var(--edge)}
+#table.closed{justify-content:center}
+.closed #hero{grid-template-columns:minmax(0,440px);justify-content:center;justify-items:center;text-align:center;border:0}
+.closed #hero>svg{width:48px;height:48px;stroke-width:1.25}
+.closed .heads,.closed #rows{display:none}
+.row{display:grid;grid-template-columns:36px minmax(120px,1.1fr) minmax(120px,2fr) 84px 112px 40px;align-items:center}
+.heads{flex:none;padding:0 14px 0 8px;border-bottom:1px solid var(--line);overflow:hidden;scrollbar-gutter:stable}
+.heads button:focus-visible{outline-offset:-2px}
+.heads button{height:var(--row-h);padding:0 var(--s-2);justify-content:flex-start;font-size:var(--t-s);color:var(--text-2);border-radius:4px;gap:4px}
+.heads svg{width:12px;height:12px}
+.heads .size{justify-content:flex-end}
+#rows{flex:1;overflow-y:auto;padding:4px 14px 8px 8px;scrollbar-gutter:stable}
+#rows li{position:relative;height:var(--row-h);border-radius:var(--r-s);content-visibility:auto;contain-intrinsic-size:auto 30px}
+#rows li:hover{background:var(--hover)}
+#rows li.on{background:var(--selected)}
+#rows li.on:hover{background:color-mix(in srgb,var(--selected),var(--text) 6%)}
+#rows li.on::before{content:"";position:absolute;left:0;top:7px;height:16px;width:3px;border-radius:2px;background:var(--accent)}
+#rows li:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+#rows label{display:contents;cursor:pointer}
+#rows span{padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rows input{width:16px;height:16px;margin:0 0 0 12px;accent-color:var(--accent);outline:none}
+#rows .name{display:flex;align-items:center;gap:8px}#rows .name b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+#rows .name svg{color:var(--folder)}
+#rows .place{color:var(--text-2)}
+#rows .size{text-align:right;font-variant-numeric:tabular-nums;color:var(--text-2)}
+.badge{display:inline-block;padding:1px var(--s-2);border-radius:var(--r-l);font-size:var(--t-s);font-weight:400;background:var(--badge-bg);color:var(--text-2)}
+.similar .badge{color:var(--warn)}
+/* placeholder rows while searching */
+#skeleton{flex:1;padding:96px var(--s-5);overflow:hidden}
+#skeleton i{display:block;height:10px;margin:10px 0 20px;border-radius:var(--r-s);background:var(--press)}
+#rows button{height:26px;width:32px;color:var(--text-2)}#rows button svg{width:16px;height:16px}
+.message{flex:1;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;text-align:center;overflow:auto}
+.message>svg{width:40px;height:40px;stroke-width:1.25;color:var(--text-3)}
+.message p{max-width:440px;color:var(--text-2)}
+.message .main{height:36px;padding:0 20px;margin-top:4px}
+footer{flex:none;min-height:28px;padding:5px 14px;border-top:1px solid var(--line);font-size:var(--t-s);color:var(--text-2);display:flex;justify-content:space-between;gap:16px}
+footer #status{overflow-wrap:anywhere;max-height:90px;overflow:auto}#count{flex:none}
+footer.bad #status{color:var(--danger)}
+/* keyboard focus shows a long name in full */
+#rows li:has(:focus-visible){height:auto;min-height:var(--row-h);padding:4px 0}
+#rows li:has(:focus-visible) :is(.place,.name b),#apps button:focus-visible span{white-space:normal;overflow-wrap:anywhere}
+#apps button:focus-visible{height:auto;min-height:var(--row-h)}
+/* moving line while a search runs */
+#work[aria-busy=true]::before{content:"";flex:none;height:2px;margin-bottom:-2px;width:30%;background:var(--accent);animation:slide 1.1s ease-in-out infinite alternate}
+@keyframes slide{to{transform:translateX(233%)}}
+/* confirmation */
+dialog{width:min(560px,calc(100% - 32px));padding:20px;border:1px solid var(--line);border-radius:var(--r-l);background:var(--raised);backdrop-filter:blur(28px) saturate(1.3);color:var(--text);box-shadow:0 16px 48px rgb(0 0 0/.4)}
+dialog[open]{animation:pop var(--normal) var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
+dialog::backdrop{background:rgb(0 0 0/.45)}
+dialog p{margin:6px 0 12px;color:var(--text-2)}
+#confirm-warning{color:var(--warn);white-space:pre-line}
+#how{margin:var(--s-3) 0 0;padding:0;border:0}#how legend{padding:0;margin-bottom:var(--s-2);color:var(--text-2)}
+#confirm label{display:flex;gap:var(--s-3);align-items:flex-start;padding:var(--s-2) var(--s-3);border-radius:var(--r-m)}#confirm label[hidden]{display:none}
+#confirm label:hover{background:var(--hover)}#confirm label:has(:checked){background:var(--selected)}#confirm label:has(:disabled){color:var(--text-3)}
+#confirm label b{font-weight:600}#confirm small{display:block;font-size:var(--t-s);color:var(--text-2)}
+#confirm input,#apps input{flex:none;width:16px;height:16px;margin:2px 0 0;accent-color:var(--accent)}
+#confirm input:focus-visible,#apps input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#sure-row{color:var(--danger)}#similar-row{margin-top:var(--s-2)}
+button.danger{background:var(--danger);color:var(--on-accent)}
+dialog ul{max-height:28vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-m);background:var(--surface);padding:6px var(--s-3)}
+dialog li{padding:5px 0;overflow-wrap:anywhere}
+.end{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}#no{border-color:var(--edge)}
+@media(max-width:760px){
+  body{grid-template-columns:minmax(0,1fr)}
+  body.ready #menu{display:inline-flex}header h1{width:auto}
+  main,main.wide{margin-left:12px}
+  aside{position:fixed;z-index:2;inset:0 auto 0 0;width:264px;margin:0;padding:var(--s-3);border-radius:0;background:var(--raised);backdrop-filter:blur(28px) saturate(1.3);border-right:1px solid var(--line);box-shadow:0 0 40px rgb(0 0 0/.4);visibility:hidden;transform:translateX(-100%);transition:transform var(--normal) var(--ease),visibility var(--normal)}
+  aside.open{visibility:visible;transform:none;transition:transform var(--normal) var(--ease)}
+  #close-menu{display:inline-flex}
+  .row{grid-template-columns:36px minmax(0,1fr) 76px 40px}
+  .heads .place,.heads .match{display:none}
+  #hero{grid-template-columns:minmax(0,1fr);gap:var(--s-3)}#hero>svg{display:none}.closed #hero>svg{display:block}
+  #rows li{height:72px;grid-template-rows:20px 18px 22px;align-content:center;contain-intrinsic-size:auto 72px}
+  #rows li:has(:focus-visible){grid-template-rows:auto}
+  #rows input,#rows button{grid-row:1/4}#rows button{grid-column:4}
+  #rows .name{grid-area:1/2}#rows .place{grid-area:2/2/3/4;font-size:var(--t-s)}#rows .match{grid-area:3/2}#rows .size{grid-area:1/3}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}dialog[open]{animation:none}#work[aria-busy=true]::before{width:100%;animation:none}}
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v2M3 8v10a2 2 0 0 0 2 2h7M15 17l2.5 2.5L22 15"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-shortcut" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 15l6-6M10 9h5v5"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 8l6-3M12 13l9-4M12 18l8-3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+</svg>
+
+<header>
+  <button class="icon" id="menu" title="Your apps" aria-label="Your apps"><svg><use href="#i-menu"/></svg></button>
+  <h1><svg><use href="#i-mark"/></svg><span>App Cleaner</span></h1>
+  <button class="icon" id="look"><svg><use href="#i-look"/></svg></button>
+</header>
+
+<aside id="side" aria-label="Your apps" hidden>
+  <div class="head">Your apps<button class="icon" id="close-menu" title="Close" aria-label="Close list of apps"><svg><use href="#i-close"/></svg></button></div>
+  <label class="box"><svg><use href="#i-search"/></svg><input type="text" id="filter" aria-label="Search your apps" placeholder="Search apps" title="Ctrl+F, Ctrl+K or /" autocomplete="off" spellcheck="false"></label>
+  <ul id="apps"><li><p>Loading apps…</p></li></ul>
+  <div id="bulk" hidden><p id="bulk-size" role="status"></p><button class="main" id="bulk-go"><svg><use href="#i-trash"/></svg>Remove</button><button class="icon" id="bulk-clear" title="Untick all" aria-label="Untick all"><svg><use href="#i-close"/></svg></button></div>
+  <button id="storage-open"><svg><use href="#i-chart"/></svg>Storage by app</button>
+  <button id="settings" title="Opens the installed apps page in Windows Settings"><svg><use href="#i-open"/></svg>Windows app settings</button>
+  <button id="bin" title="See or restore what you removed"><svg><use href="#i-trash"/></svg>Open Recycle Bin</button>
+</aside>
+
+<main id="work" class="wide">
+  <div class="message" id="message" role="status"><svg><use id="message-icon" href="#i-mark"/></svg><h2 id="message-title">App Cleaner</h2><p id="message-text">Starting…</p><button class="main" id="message-button" hidden></button></div>
+  <div id="skeleton" aria-hidden="true" hidden></div>
+  <div id="table" hidden>
+    <div id="hero">
+      <svg><use href="#i-mark"/></svg>
+      <div><h2 id="app-name"></h2><p id="app-state"></p></div>
+      <div class="end"><button id="details" aria-expanded="false" aria-controls="rows">Show details</button><button class="main" id="uninstall"><svg><use href="#i-trash"/></svg>Uninstall</button></div>
+    </div>
+    <div class="row heads" id="heads">
+      <i></i><button data-key="name">Name</button><button data-key="place" class="place">Location</button><button data-key="size" class="size">Size</button><button data-key="match" class="match">Match</button><i></i>
+    </div>
+    <ul id="rows" aria-label="Leftovers"></ul>
+  </div>
+  <div id="storage" hidden>
+    <div id="drive"><h2 id="drive-title"></h2><div class="track"><i id="drive-bar"></i></div><p id="drive-text"></p></div>
+    <ul id="sizes" aria-label="Apps by size, biggest first"></ul>
+  </div>
+  <footer id="foot" hidden><span id="status" role="status"></span><span id="count"></span></footer>
+</main>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Move to the Recycle Bin?</h2>
+  <p id="confirm-text"></p>
+  <p id="confirm-warning" hidden></p>
+  <ul id="confirm-list"></ul>
+  <label id="similar-row"><input type="checkbox" id="similar"><span><b id="similar-text"></b><small>They are marked in the list above. Untick this to keep them.</small></span></label>
+  <fieldset id="how">
+    <legend>What should happen to these files?</legend>
+    <label><input type="radio" name="how" id="how-bin"><span><b>Move to the Recycle Bin</b><small id="how-bin-note"></small></span></label>
+    <label><input type="radio" name="how" id="how-forever"><span><b>Delete forever</b><small>Frees the space at once. Nobody can bring the files back.</small></span></label>
+    <label id="sure-row" hidden><input type="checkbox" id="sure"><span>I understand that this cannot be undone</span></label>
+  </fieldset>
+  <div class="end"><button id="no" autofocus>Cancel</button><button class="main" id="yes">Uninstall</button></div>
+</dialog>
+
