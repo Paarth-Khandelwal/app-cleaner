@@ -42,10 +42,14 @@ Made for Windows 11. Once downloaded, it needs no internet, no account and no ot
 
 1. **[Download App Cleaner (ZIP)](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip)**.
 2. Right-click the ZIP file and choose **Extract All**.
-3. In the new folder, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**.
-4. Open **App Cleaner** from your Desktop or Start menu.
+3. In the new folder, open **Setup**.
+4. Click **Next**, tick the box to allow access to your files, and click **Install**.
 
-To try it without installing, run `Start-AppCleaner.ps1` the same way.
+App Cleaner is then on your Desktop and in your Start menu.
+
+If Windows blocks Setup, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**. It opens the same window.
+
+To try it without installing, right-click `Start-AppCleaner.ps1` and choose **Run with PowerShell**.
 
 A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards. Windows may ask before it runs a downloaded file. On a work or school PC, scripts may be turned off.
 
@@ -68,7 +72,8 @@ python -X utf8 src/build.py src
 This creates `app-cleaner.html`, and `mock.html`, a test page with sample data that never touches real files.
 
 ```
-Install-AppCleaner.ps1  Adds the app to the Desktop and Start menu
+Setup.cmd               Opens the setup window
+Install-AppCleaner.ps1  Setup window, adds the app to the Desktop and Start menu
 Start-AppCleaner.ps1    Starts the app
 app-cleaner.html        Finished app
 app-cleaner.ico         Icon

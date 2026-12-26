@@ -1,23 +1,76 @@
-# Adds App Cleaner to the Desktop and Start menu of this account. Right-click this file and choose Run with PowerShell.
-# To remove it: delete both shortcuts and the folder %LOCALAPPDATA%\Programs\App Cleaner.
-param([switch]$NoWindow)  # for tests: does not open the app or wait
+# App Cleaner Setup. Open Setup.cmd, or right-click this file and choose Run with PowerShell.
+# To remove the app: delete both shortcuts and the folder %LOCALAPPDATA%\Programs\App Cleaner.
+param([switch]$NoWindow)  # installs without the setup window or opening the app
 $ErrorActionPreference = 'Stop'
-try {
-  $files = 'app-cleaner.html', 'Start-AppCleaner.ps1', 'app-cleaner.ico'
-  foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f))) { throw "$f is missing. Right-click the ZIP file, choose Extract All, then start this file from the new folder." } }
-  $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\App Cleaner'
+$folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\App Cleaner'
+$files = 'app-cleaner.html', 'Start-AppCleaner.ps1', 'app-cleaner.ico'
+
+function Install-App {
+  foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f))) { throw "$f is missing. Right-click the ZIP file, choose Extract All, then open Setup from the new folder." } }
   [void][IO.Directory]::CreateDirectory($folder)
   foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $folder -Force }
   $shell = New-Object -ComObject WScript.Shell
-  $links = foreach ($place in 'DesktopDirectory', 'Programs') {
+  foreach ($place in 'DesktopDirectory', 'Programs') {
     $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'App Cleaner.lnk'))
     $link.TargetPath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$folder\Start-AppCleaner.ps1`""
     $link.WorkingDirectory = $folder; $link.IconLocation = "$folder\app-cleaner.ico"; $link.WindowStyle = 7  # minimized
     $link.Description = 'Uninstall apps completely, including the files they leave behind'
-    $link.Save(); $link.FullName
+    $link.Save()
   }
-  Write-Host 'App Cleaner is installed. Open it from your Desktop or Start menu. You can delete the downloaded files.'
-  if (-not $NoWindow) { Start-Process -FilePath $links[0] }
-} catch { Write-Host "App Cleaner was not installed: $($_.Exception.Message)" }
-if (-not $NoWindow) { Read-Host 'Press Enter to close' }
+}
+
+if ($NoWindow) { Install-App; 'App Cleaner is installed.'; return }
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+
+$form = New-Object Windows.Forms.Form -Property @{
+  Text = 'App Cleaner Setup'; ClientSize = '520,340'; StartPosition = 'CenterScreen'; BackColor = 'White'
+  FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; Font = New-Object Drawing.Font('Segoe UI', 10)
+}
+$title = New-Object Windows.Forms.Label -Property @{ Location = '28,24'; Size = '464,36'; Font = New-Object Drawing.Font('Segoe UI Semibold', 16) }
+$text = New-Object Windows.Forms.Label -Property @{ Location = '30,70'; Size = '462,130' }
+$tick = New-Object Windows.Forms.CheckBox -Property @{ Location = '32,206'; Size = '460,48'; Visible = $false }
+$bar = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = 60; BackColor = '#F0F0F0' }
+$back = New-Object Windows.Forms.Button -Property @{ Text = '&Back'; Location = '208,14'; Size = '92,32'; Visible = $false; UseVisualStyleBackColor = $true }
+$next = New-Object Windows.Forms.Button -Property @{ Text = '&Next'; Location = '308,14'; Size = '92,32'; UseVisualStyleBackColor = $true }
+$cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = '408,14'; Size = '92,32'; UseVisualStyleBackColor = $true }
+$bar.Controls.AddRange(@($back, $next, $cancel))
+$form.Controls.AddRange(@($title, $text, $tick, $bar))
+$form.AcceptButton = $next; $form.CancelButton = $cancel
+$icon = Join-Path $PSScriptRoot 'app-cleaner.ico'
+if (Test-Path -LiteralPath $icon) { $form.Icon = New-Object Drawing.Icon($icon) }
+
+$script:page = 0
+function Show-Page([int]$n) {
+  $script:page = $n
+  $back.Visible = $n -eq 1; $tick.Visible = $n -gt 0; $cancel.Visible = $n -lt 2
+  switch ($n) {
+    0 { $title.Text = 'Welcome to App Cleaner'; $next.Text = '&Next'; $next.Enabled = $true
+        $text.Text = "App Cleaner uninstalls Windows apps completely, including the files they leave behind.`n`nIt works without internet and is installed only for your Windows account.`n`nClick Next to continue." }
+    1 { $title.Text = 'Allow access to your files'; $next.Text = '&Install'; $tick.Checked = $false; $next.Enabled = $false
+        $text.Text = "To find what apps leave behind, App Cleaner looks through your app folders, games and shortcuts.`n`nNothing leaves your PC. It removes files only after you see the list and confirm."
+        $tick.Text = '&Allow App Cleaner to look through my files, and to remove the ones I choose' }
+    2 { $title.Text = 'App Cleaner is installed'; $next.Text = '&Finish'; $next.Enabled = $true
+        $text.Text = "Open it any time from your Desktop or Start menu.`n`nYou can delete the files you downloaded."
+        $tick.Text = '&Open App Cleaner now'; $tick.Checked = $true; $form.CancelButton = $next; $next.Left = $cancel.Left }
+  }
+}
+$tick.Add_CheckedChanged({ if ($script:page -eq 1) { $next.Enabled = $tick.Checked } })
+$back.Add_Click({ Show-Page 0 })
+$next.Add_Click({
+  if ($script:page -eq 0) { Show-Page 1; [void]$tick.Focus() }
+  elseif ($script:page -eq 1) {
+    try { Install-App; Show-Page 2 }
+    catch { [void][Windows.Forms.MessageBox]::Show($form, "App Cleaner was not installed.`n`n$($_.Exception.Message)", 'App Cleaner Setup', 'OK', 'Error') }
+  }
+  else {
+    if ($tick.Checked) { Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Programs')) 'App Cleaner.lnk') }
+    $form.Close()
+  }
+})
+$cancel.Add_Click({ $form.Close() })
+$form.Add_Shown({ $form.Activate() })
+Show-Page 0
+[void]$form.ShowDialog()
