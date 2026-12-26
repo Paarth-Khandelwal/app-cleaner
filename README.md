@@ -35,9 +35,22 @@ Most uninstallers leave folders, settings and shortcuts on your disk. App Cleane
 - Needs an extra confirmation before deleting forever
 - Marks drivers, system parts and possible game saves with a warning
 
+## Download
+
+**[Download App Cleaner (ZIP)](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip)**, then right-click the file and choose **Extract All**. You do not need a GitHub account.
+
+| | Full app | Simple version |
+|---|---|---|
+| File | `app-cleaner.html` | `AppCleaner.pyw` |
+| You need | The [Claude](https://claude.ai) desktop app | [Python 3](https://www.python.org/downloads/) |
+| Start it | Follow the steps below | Double-click the file |
+| Features | Everything listed above | Starts an app's uninstaller, finds leftovers by name and moves them to the Recycle Bin |
+
+The simple version does not check whether another app still uses a folder, so read its list carefully before you confirm.
+
 ## Getting started
 
-App Cleaner runs as a desktop app inside [Claude](https://claude.ai), which gives it access to Windows.
+The full app runs as a desktop app inside [Claude](https://claude.ai), which gives it access to Windows.
 
 1. Create a Claude artifact from `app-cleaner.html`, with desktop access turned on.
 2. Install the artifact as an app from the Claude desktop app.
