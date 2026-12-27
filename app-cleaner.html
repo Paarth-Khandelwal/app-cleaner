@@ -239,7 +239,7 @@ $skip = [Text.RegularExpressions.Regex]::new('[^\p{L}\p{Nd}]')
 # Shared or system folders that must never be offered for deletion.
 $protected = [Collections.Generic.HashSet[string]]::new([string[]]('microsoft windows packages commonfiles programs temp google intel amd nvidia nvidiacorporation dell realtek packagecache windowsapps windowsnt windowsdefender windowssecurity internetexplorer microsoftshared microsoftnet modifiablewindowsapps startmenu desktop documents templates applicationdata history connecteddevicesplatform programdata programfiles windowspowershell referenceassemblies publishers virtualstore startup accessories administrativetools systemtools regid199112commicrosoft'.Split(' ')))
 # Everyday words that many different apps use as folder names.
-$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services'.Split(' ')))
+$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services uninstall uninstaller uninst unins install installation x64 x86 win32 win64 amd64 arm64 resources lib libs program release build dist engine binaries common shared support help'.Split(' ')))
 function Get-Norm([string]$s) { $skip.Replace($s.ToLowerInvariant(), '') }
 function Get-Text([string]$s) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
 function Write-Result($value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $value))) }
@@ -310,9 +310,10 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $there = $loc -and [IO.Directory]::Exists($loc)
     $queries = @(Get-Clean $n); $own = @()
     # Installed outside the usual folders, such as E:\Apps\Krita. Its folder is its own only if it carries the app's name.
-    if ($there -and $loc -match '^[a-z]:\\[^\\]' -and $loc -notmatch '^.:\\windows(\\|$)' -and -not (Test-InRoot $loc) -and -not @($roots | Where-Object { ($_ + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') }).Count) {
+    # A folder for many games is nobody's own, whatever a launcher says.
+    $leaf = $loc.Substring($loc.LastIndexOf('\') + 1); $l = Get-Norm $leaf; $c = Get-Norm $queries[0]
+    if ($there -and $loc -match '^[a-z]:\\[^\\]' -and ($l -eq $c -or $loc -notmatch '(games?|\\common)$') -and $loc -notmatch '^.:\\windows(\\|$)' -and -not (Test-InRoot $loc) -and -not @($roots | Where-Object { ($_ + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') }).Count) {
       $used.Add(@{ id = $id; name = $n; path = $loc; hidden = $hidden })
-      $leaf = $loc.Substring($loc.LastIndexOf('\') + 1); $l = Get-Norm $leaf; $c = Get-Norm $queries[0]
       if ($loc.Split('\').Count -gt 2 -and (Test-Name $leaf) -and $c.Length -ge 3 -and ($l.Contains($c) -or $c.Contains($l))) { $own += $loc }
     }
     $places = @($places | Where-Object { Test-InRoot $_ })
@@ -460,8 +461,8 @@ $places = [ordered]@{}
 foreach ($n in 'ApplicationData', 'LocalApplicationData', 'CommonApplicationData', 'ProgramFiles', 'ProgramFilesX86', 'Programs', 'CommonPrograms') { $places[[Environment]::GetFolderPath($n)] = 3 }
 $places[[IO.Path]::Combine([IO.Path]::GetDirectoryName($local), 'LocalLow')] = 3
 $places[[IO.Path]::Combine($local, 'Programs')] = 3
-# On the Desktop look only at shortcuts: folders there are the user's own.
-foreach ($n in 'DesktopDirectory', 'CommonDesktopDirectory') { $places[[Environment]::GetFolderPath($n)] = 0 }
+# On the Desktop look only at shortcuts: folders there are the user's own. Startup holds what starts with Windows.
+foreach ($n in 'DesktopDirectory', 'CommonDesktopDirectory', 'Startup', 'CommonStartup') { $places[[Environment]::GetFolderPath($n)] = 0 }
 $todo = [Collections.Generic.Stack[object]]::new()
 foreach ($p in $places.Keys) { if ($p) { $todo.Push(@($p, $places[$p], $apps)) } }
 while ($todo.Count) {
@@ -1034,13 +1035,14 @@ async function clear(app, items, forever, room) {
   return { done, failed };
 }
 
+const stay = event => event.preventDefault(); // closing the window halfway would leave files behind, so the browser asks first
 $("yes").onclick = async () => {
   if ($("yes").disabled || busy) return;
   const list = jobs.map(j => ({ app: j.app, items: jobItems(j), size: jobSize(j) })), all = list.reduce((n, j) => n + j.size, 0), forever = $("how-forever").checked && $("sure").checked, one = list.length === 1, room = {}, failed = [], again = [];
   const kept = one && found.some(i => i.match === 2 && !i.ticked && !list[0].items.includes(i));
   $("confirm").close();
   let removed = 0, freed = 0;
-  setBusy(true);
+  setBusy(true); addEventListener("beforeunload", stay);
   for (const [n, { app, items, size }] of list.entries()) {
     const step = sizeText(size) + (one ? "" : `, ${n + 1} of ${list.length}`), progress = one ? "" : `${nice(freed)} of ${nice(all)} removed so far.`;
     try {
@@ -1068,7 +1070,7 @@ $("yes").onclick = async () => {
       async () => { if (one) return open(again[0]); for (const a of again) { picked.add(sizeKey(a)); measure(a); } showApps(); return bulk(); });
   } else message("check", kept ? "Done" : one ? `${list[0].app.name} is gone` : `${list.length} apps are gone`, result || "Nothing was left behind.", removed && !forever ? "Open Recycle Bin" : "", openBin);
   say(failed.length ? `Not removed: ${failed.join("; ")}` : "", failed.length > 0);
-  setBusy(false); showApps();
+  removeEventListener("beforeunload", stay); setBusy(false); showApps();
 };
 
 // ---- several apps at once ----
@@ -1102,7 +1104,7 @@ async function bulk() {
   if (busy) return;
   const apps = everything().filter(a => picked.has(sizeKey(a)));
   if (!apps.length) return;
-  menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} apps…`);
+  menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} app${apps.length === 1 ? "" : "s"}…`);
   setBusy(true);
   try {
     const list = apps.map(app => ({ app }));
