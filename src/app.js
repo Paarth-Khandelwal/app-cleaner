@@ -335,13 +335,26 @@ async function uninstall(app, step, progress) {
   let stopped = false;
   message("trash", `Uninstalling ${app.name}${step}…`, `${progress} If its uninstaller opens a window, follow the steps there. The leftovers are removed when it has finished.`, "Stop waiting", async () => { stopped = true; });
   await run("ps-launch", { ID: app.id });
-  for (let gone = 0; gone < 2;) { // seen twice, so a list read at a bad moment does not count
+  for (let gone = 0, bad = 0; gone < 2;) { // seen twice, so a list read at a bad moment does not count
     await wait(1500);
     if (stopped) return false;
-    data = { ...await readApps(), removed: data.removed };
+    const list = await readApps().catch(e => { if (++bad === 4) throw e; });
+    if (!list) continue;
+    data = { ...list, removed: data.removed }; bad = 0;
     gone = [...data.installed, ...data.used].some(a => a.id === app.id) ? 0 : gone + 1;
   }
   return !stopped;
+}
+
+// Windows allows about 32,000 characters in one command, so a very long list goes in parts.
+function parts(paths) {
+  const all = []; let size = Infinity;
+  for (const p of paths) {
+    const n = toBase64(p).length + 2;
+    if (size + n > 12000) { all.push([]); size = 0; }
+    all.at(-1).push(p); size += n;
+  }
+  return all.map(p => p.join("\n"));
 }
 
 // Removes the approved items of one app. Returns how many went and what did not.
@@ -353,12 +366,13 @@ async function clear(app, items, forever, room) {
   }
   let done = 0;
   if (forever) {
-    const PATHS = left.map(i => i.path).join("\n"), results = left.length ? await run("ps-delete", { PATHS }) : [];
+    const results = [];
+    for (const PATHS of parts(left.map(i => i.path))) results.push(...await run("ps-delete", { PATHS }));
     // Outside the person's own folders, Windows may want an administrator.
     const locked = results.filter(r => r.problem && !/^.:\\users\\(?!public\\)/i.test(r.path));
     if (locked.length) {
       say("Windows may ask for permission. Choose Yes to finish.");
-      await run("ps-admin", { SCRIPT: script("ps-delete", { PATHS: locked.map(r => r.path).join("\n") }) });
+      for (const PATHS of parts(locked.map(r => r.path))) await run("ps-admin", { SCRIPT: script("ps-delete", { PATHS }) });
       for (const r of locked) if (!await desktop.fs.exists(r.path)) r.problem = "";
     }
     for (const { path, problem } of results) { if (problem) failed.push(`${path} (${problem})`); else done++; }
@@ -398,14 +412,16 @@ $("yes").onclick = async () => {
       const result = await clear(app, items, forever, room);
       removed += result.done;
       sizes.delete(sizeKey(app));
+      // Lists read while its uninstaller ran may show its folders as leftovers of an unknown app.
+      const names = app.queries.map(norm), mine = a => sizeKey(a) === sizeKey(app) || !a.id && !a.game && a.queries.some(q => names.includes(norm(q)));
       if (result.failed.length) {
         const rest = app.id ? { ...app, id: "", estimate: 0 } : app;
         failed.push(...result.failed); again.push(rest);
-        if (app.id) data.removed.unshift(rest);
+        if (app.id) { data.maybe = data.maybe.filter(a => !mine(a)); data.removed = [rest, ...data.removed.filter(a => !mine(a))]; }
         continue;
       }
       freed += size;
-      if (!kept || app.id) for (const k of ["removed", "maybe", "games"]) data[k] = data[k].filter(a => sizeKey(a) !== sizeKey(app));
+      if (!kept) for (const k of ["removed", "maybe", "games"]) data[k] = data[k].filter(a => !mine(a));
     } catch (e) { failed.push(`${app.name} (${e.message})`); again.push(app); }
   }
   current = null; found = []; picked.clear(); pickSizes.clear();
