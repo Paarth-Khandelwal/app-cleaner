@@ -3,12 +3,13 @@
 # and only with the secret address made fresh at every start.
 param([switch]$NoWindow)  # for tests: prints the address and opens nothing
 $ErrorActionPreference = 'Stop'
-$page = Join-Path $PSScriptRoot 'app-cleaner.html'
-if (-not (Test-Path -LiteralPath $page)) {
-  Write-Host 'app-cleaner.html is missing. Right-click the ZIP file, choose Extract All, then start this file from the new folder.'
-  if (-not $NoWindow) { Read-Host 'Press Enter to close' }
+# This window is minimized, so a problem is shown in a box of its own.
+trap {
+  if ($NoWindow) { "$_" } else { [void](New-Object -ComObject WScript.Shell).Popup("App Cleaner has stopped.`n`n$_", 0, 'App Cleaner', 48) }
   exit 1
 }
+$page = Join-Path $PSScriptRoot 'app-cleaner.html'
+if (-not (Test-Path -LiteralPath $page)) { throw 'app-cleaner.html is missing. Right-click the ZIP file, choose Extract All, then start again from the new folder.' }
 
 # Gives the page the same functions that the Claude app gives it.
 $bridge = @'
@@ -29,6 +30,7 @@ window.claude = { use: async () => ({
     return { stdout: { on: (_, f) => listen("out", f) }, stderr: { on: (_, f) => listen("err", f) }, on: listen };
   } }
 }) };
+navigator.locks?.request("open", () => new Promise(() => {})); // asks the browser not to put this window to sleep
 setInterval(() => ask("ping").catch(() => {}), 5000);
 addEventListener("pagehide", () => navigator.sendBeacon("do", JSON.stringify({ what: "bye", arg: localStorage.look })));
 </script>
@@ -49,7 +51,8 @@ try {
   Add-Type -AssemblyName Microsoft.VisualBasic
   if ([IO.Directory]::Exists($p)) {
     # Windows refuses to rename a folder with an open file in it, so this finds out before anything is moved.
-    if ($p.StartsWith($env:USERPROFILE + '\', 'OrdinalIgnoreCase')) { try { [IO.Directory]::Move($p, $p + '.moving'); [IO.Directory]::Move($p + '.moving', $p) } catch { throw 'in use, or Windows did not allow it' } }
+    if ($p.StartsWith($env:USERPROFILE + '\', 'OrdinalIgnoreCase')) { try { [IO.Directory]::Move($p, $p + '.moving') } catch { throw 'in use, or Windows did not allow it' }
+      for ($i = 1; $true; $i++) { try { [IO.Directory]::Move($p + '.moving', $p); break } catch { if ($i -eq 20) { throw 'something is using it. It is now called ' + $p + '.moving' }; Start-Sleep -Milliseconds 250 } } }
     [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
   } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
 } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; [Console]::Error.Write($e.Message) }
