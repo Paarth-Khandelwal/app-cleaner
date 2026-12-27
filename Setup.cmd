@@ -5,4 +5,4 @@ if not exist "%~dp0Install-AppCleaner.ps1" (
   pause
   exit /b 1
 )
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File "%~dp0Install-AppCleaner.ps1"
+start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0Install-AppCleaner.ps1"

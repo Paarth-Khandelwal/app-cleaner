@@ -52,11 +52,9 @@ The file is not signed with a paid certificate, so your browser or Windows may s
 1. [Download the ZIP](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip), right-click it and choose **Extract All**.
 2. In the new folder, open **Setup**. It shows the same window. If Windows blocks it, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**.
 
-To try App Cleaner without installing, right-click `Start-AppCleaner.ps1` and choose **Run with PowerShell**.
+To try App Cleaner without installing, right-click `Start-AppCleaner.ps1` and choose **Run with PowerShell**. Keep its window open while you use the app.
 
 </details>
-
-A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards.
 
 **To remove it:** close App Cleaner, open **Settings > Apps > Installed apps**, find App Cleaner and choose **Uninstall**.
 
@@ -93,7 +91,7 @@ src/
   ps.html               PowerShell scripts that read Windows and remove files
   app.js                Interface logic
   build.py              Joins the parts into one file
-  setup.cs              The one-file installer
+  setup.cs              The one-file installer and the program that runs the app
   build_setup.py        Makes AppCleanerSetup.exe
 docs/
   brand-guidelines.md   Colours, sizes and wording

@@ -3,7 +3,7 @@
 # and only with the secret address made fresh at every start.
 param([switch]$NoWindow)  # for tests: prints the address and opens nothing
 $ErrorActionPreference = 'Stop'
-# This window is minimized, so a problem is shown in a box of its own.
+# There may be no window to read, so a problem is shown in a box of its own.
 trap {
   if ($NoWindow) { "$_" } else { [void](New-Object -ComObject WScript.Shell).Popup("App Cleaner has stopped.`n`n$_", 0, 'App Cleaner', 48) }
   exit 1
@@ -58,10 +58,12 @@ try {
 } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; [Console]::Error.Write($e.Message) }
 '@
 
+# The letters PowerShell writes with. Without a window of its own, App Cleaner would guess wrong.
+$letters = [Text.Encoding]::GetEncoding([int][Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Nls\CodePage', 'OEMCP', 437))
 function Start-Script([string]$text) {
   $i = [Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'))
   $i.Arguments = '-NoProfile -NonInteractive -Command "' + $text + '"'
-  $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
+  $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true; $i.StandardOutputEncoding = $letters; $i.StandardErrorEncoding = $letters
   $p = [Diagnostics.Process]::Start($i)
   @{ process = $p; out = $p.StandardOutput.ReadToEndAsync(); err = $p.StandardError.ReadToEndAsync() }
 }
@@ -80,7 +82,7 @@ $free = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $free.Star
 $server = [Net.HttpListener]::new(); $server.Prefixes.Add("http://localhost:$port/"); $server.Start()
 $address = "http://localhost:$port/$secret/"
 if ($NoWindow) { $address } else {
-  $Host.UI.RawUI.WindowTitle = 'App Cleaner'
+  if ($Host.Name -eq 'ConsoleHost') { $Host.UI.RawUI.WindowTitle = 'App Cleaner' }  # App Cleaner.exe has no window
   Write-Host 'App Cleaner is running. Keep this window open. It closes by itself after you close App Cleaner.'
   $edge = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe', '', $null)
   if ($edge -and (Test-Path -LiteralPath $edge)) { Start-Process $edge "--app=$address" } else { Start-Process $address }
@@ -115,7 +117,7 @@ while ($quiet -lt $limit -or $jobs.Count) {
         if ($arg -notin 'start shell:RecycleBinFolder', 'start ms-settings:appsfeatures') { throw 'This is not possible' }
         Start-Process $arg.Substring(6); Send-Json $c @{}
       }
-      'bye' { $quiet = $limit - 50; if ($arg -in $looks) { try { [IO.File]::WriteAllText($lookFile, $arg) } catch { } }; Send-Json $c @{} }  # a reload answers within these 5 seconds
+      'bye' { $quiet = $limit - 20; if ($arg -in $looks) { try { [IO.File]::WriteAllText($lookFile, $arg) } catch { } }; Send-Json $c @{} }  # a reload answers within these 2 seconds
       default { Send-Json $c @{} }
     }
   } catch { Send-Json $c @{ error = $_.Exception.Message } }
