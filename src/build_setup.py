@@ -5,8 +5,9 @@ files = 'app-cleaner.html', 'Start-AppCleaner.ps1', 'app-cleaner.ico', 'Install-
 with tempfile.TemporaryDirectory() as t:
     info, manifest = os.path.join(t, 'info.cs'), os.path.join(t, 'setup.manifest')
     with open(info, 'w', encoding='utf-8-sig') as f:
-        f.write('using System.Reflection;' + ''.join(f'[assembly: Assembly{k}("{v}")]' for k, v in {
-            'Title': 'App Cleaner Setup', 'Product': 'App Cleaner', 'Company': 'Paarth Khandelwal', 'Copyright': 'MIT License', 'Version': version, 'FileVersion': version}.items()))
+        # Without this line .NET uses its old rules, and long paths (\\?\) are never found.
+        f.write('using System.Reflection;[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]' + ''.join(f'[assembly: Assembly{k}("{v}")]' for k, v in {
+            'Title': 'App Cleaner', 'Product': 'App Cleaner', 'Company': 'Paarth Khandelwal', 'Copyright': 'MIT License', 'Version': version, 'FileVersion': version}.items()))
     with open(manifest, 'w', encoding='utf8') as f:  # asInvoker: no administrator needed
         f.write('<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>'
                 '<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application></assembly>')
