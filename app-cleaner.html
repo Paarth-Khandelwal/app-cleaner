@@ -290,18 +290,21 @@ function Test-InRoot([string]$p) { foreach ($r in $roots) { if ($p.StartsWith($r
 function Test-Name([string]$s) { $f = Get-Norm $s; return $f.Length -ge 3 -and -not $protected.Contains($f) -and -not $generic.Contains($f) }
 $apps = @{}; $used = [Collections.Generic.List[object]]::new(); $locs = [Collections.Generic.List[string]]::new(); $games = @{}; $names = [Collections.Generic.HashSet[string]]::new(); $known = [Collections.Generic.HashSet[string]]::new()
 foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64', 'Registry32') {
+  if ($hive -eq 'CurrentUser' -and $view -eq 'Registry32') { continue } # the same list again
   $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
   if ($k) { foreach ($key in $k.GetSubKeyNames()) {
     $a = $k.OpenSubKey($key)
     $n = ([string]$a.GetValue('DisplayName')).Trim(); $cmd = [string]$a.GetValue('UninstallString')
     if (-not $n) { continue }
-    $id = $hive + '|' + $key
+    $id = $hive + '|' + $view + '|' + $key # the 32-bit and 64-bit versions of an app often share a key name
+    $hidden = -not $cmd -or [string]$a.GetValue('SystemComponent') -eq '1' -or $null -ne $a.GetValue('ParentKeyName')
     $places = @()
-    $loc = ([string]$a.GetValue('InstallLocation')).Trim(([string][char]34 + ' \').ToCharArray())
+    $loc = ([string]$a.GetValue('InstallLocation')).Trim(([string][char]34 + ' \/').ToCharArray())
+    if ($loc -match '^[a-z]:[\\/]') { try { $loc = [IO.Path]::GetFullPath($loc) } catch { } } # some use / or short names
     if ($loc) { $places += $loc; $locs.Add($loc) }
-    if ($cmd) { $exe = (Split-Command $cmd)[0]; if ($exe.Contains('\')) { $places += $exe.Substring(0, $exe.LastIndexOf('\')) } }
+    if ($cmd) { $exe = (Split-Command $cmd)[0]; if ($exe.Contains('\')) { $dir = $exe.Substring(0, $exe.LastIndexOf('\')); $places += $dir; $locs.Add($dir) } }
     $places = @($places | Where-Object { Test-InRoot $_ })
-    foreach ($p in $places) { $used.Add(@{ id = $id; name = $n; path = $p }) }
+    foreach ($p in $places) { $used.Add(@{ id = $id; name = $n; path = $p; hidden = $hidden }) }
     $queries = @(Get-Clean $n); $own = @()
     foreach ($p in $places) {
       $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
@@ -314,9 +317,11 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
     foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
     foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
-    if ($cmd -and $key -ne 'App Cleaner' -and [string]$a.GetValue('SystemComponent') -ne '1' -and $null -eq $a.GetValue('ParentKeyName')) { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
+    if (-not $hidden -and $key -ne 'App Cleaner') { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
   } }
 } }
+# A hidden entry with the name of a listed app is a part of that app, not another app.
+foreach ($u in $used) { if ($u.hidden -and $apps[$u.name]) { $u.id = $apps[$u.name].id } }
 # Taken before Store apps are added: names like Settings, Camera and Photos are also everyday folder names.
 $inUse = [Collections.Generic.HashSet[string]]::new([string[]]@($names | Where-Object { $_.Length -ge 5 -and -not $generic.Contains($_) }))
 # Apps from the Microsoft Store. Listed: those in the Start menu that Windows lets people remove.
@@ -507,7 +512,10 @@ $out = foreach ($p in (Get-Text '@PATHS@').Split([char]10)) {
         # Windows refuses to rename a folder with an open file in it, so this finds out before anything is deleted.
         $temp = $long + '.deleting'
         for ($try = 1; $true; $try++) { try { [IO.Directory]::Move($long, $temp); break } catch { if ($try -eq 3) { throw }; Start-Sleep 2 } }
-        try { Remove-Tree $temp } catch { if ([IO.Directory]::Exists($temp)) { [IO.Directory]::Move($temp, $long) }; throw }
+        try { Remove-Tree $temp } catch {
+          for ($try = 1; [IO.Directory]::Exists($temp); $try++) { try { [IO.Directory]::Move($temp, $long) } catch { if ($try -eq 20) { $problem = 'something is using it. What is left is now called ' + $p + '.deleting'; break }; Start-Sleep -Milliseconds 250 } }
+          if (-not $problem) { throw }
+        }
       }
     }
   } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $problem = if ($e -is [UnauthorizedAccessException] -or $e -is [IO.IOException]) { 'in use, or Windows did not allow it' } else { $e.Message } }
@@ -522,13 +530,13 @@ try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -Argume
 </script>
 <script type="text/plain" id="ps-launch">
 $ErrorActionPreference = 'Stop'
-$hive, $key = (Get-Text '@ID@').Split('|', 2)
+$hive, $view, $key = (Get-Text '@ID@').Split('|', 3)
 if ($hive -eq 'Store') {
+  $key = $view
   try { Remove-AppxPackage -Package $key } catch { [Console]::Error.WriteLine('Windows could not uninstall it: ' + $_.Exception.Message.Split([char]10)[0].Trim()); exit 1 }
   Write-Result @{ started = $key }; exit
 }
-$a = foreach ($view in 'Registry64', 'Registry32') { [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $key) }
-$a = @($a | Where-Object { $_ })[0]
+$a = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $key)
 if (-not $a) { [Console]::Error.WriteLine('Windows no longer lists this app. Close App Cleaner and open it again.'); exit 1 }
 $cmd = [string]$a.GetValue('QuietUninstallString'); if (-not $cmd) { $cmd = [string]$a.GetValue('UninstallString') }
 $exe, $rest = Split-Command $cmd
@@ -916,7 +924,7 @@ async function clear(app, items, forever, room) {
     if (locked.length) {
       say("Windows may ask for permission. Choose Yes to finish.");
       for (const PATHS of parts(locked.map(r => r.path))) await run("ps-admin", { SCRIPT: script("ps-delete", { PATHS }) });
-      for (const r of locked) if (!await desktop.fs.exists(r.path)) r.problem = "";
+      for (const r of locked) if (!await desktop.fs.exists(r.path) && !await desktop.fs.exists(r.path + ".deleting")) r.problem = "";
     }
     for (const { path, problem } of results) { if (problem) failed.push(`${path} (${problem})`); else done++; }
     return { done, failed };
@@ -932,7 +940,7 @@ async function clear(app, items, forever, room) {
         if (await desktop.fs.exists(path)) throw new Error("it is still there");
         done++; room[drive] -= size; break;
       } catch (e) {
-        if (tries === 3) { failed.push(`${path} (${e.message})`); break; }
+        if (tries === 3 || !await desktop.fs.exists(path)) { failed.push(`${path} (${e.message})`); break; }
         await wait(2000);
       }
     }
