@@ -239,7 +239,7 @@ $skip = [Text.RegularExpressions.Regex]::new('[^\p{L}\p{Nd}]')
 # Shared or system folders that must never be offered for deletion.
 $protected = [Collections.Generic.HashSet[string]]::new([string[]]('microsoft windows packages commonfiles programs temp google intel amd nvidia nvidiacorporation dell realtek packagecache windowsapps windowsnt windowsdefender windowssecurity internetexplorer microsoftshared microsoftnet modifiablewindowsapps startmenu desktop documents templates applicationdata history connecteddevicesplatform programdata programfiles windowspowershell referenceassemblies publishers virtualstore startup accessories administrativetools systemtools regid199112commicrosoft'.Split(' ')))
 # Everyday words that many different apps use as folder names.
-$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services uninstall uninstaller uninst unins install installation x64 x86 win32 win64 amd64 arm64 resources lib libs program release build dist engine binaries common shared support help'.Split(' ')))
+$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services uninstall uninstaller uninst unins install installation x64 x86 win32 win64 amd64 arm64 resources lib libs program release build dist root main core web old new test demo engine binaries common shared support help'.Split(' ')))
 function Get-Norm([string]$s) { $skip.Replace($s.ToLowerInvariant(), '') }
 function Get-Text([string]$s) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
 function Write-Result($value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $value))) }
@@ -322,13 +322,13 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $other = $there -and $dir -and -not ($dir + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') -and -not ($loc + '\').StartsWith($dir + '\', 'OrdinalIgnoreCase')
     foreach ($p in $places) {
       if ($other -and $p -eq $dir) { foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }; continue }
-      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
+      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and $leaf -match '\p{L}' -and (Test-Name $leaf)) { $queries += $leaf }
       $own += @(Get-Own $p)
       foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }
     }
     # The main program's name is often its data folder: Code.exe keeps its settings in AppData\Roaming\Code.
     $main = ([string]$a.GetValue('DisplayIcon')).Split(',')[0].Trim([char]34)
-    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and -not $protected.Contains((Get-Norm $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
+    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and ($m -eq 'Code' -or (Test-Name $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
     $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
     foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
     foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
@@ -671,10 +671,11 @@ function usedBy(app, path) {
 }
 
 const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
+const claude = path => /claude/i.test(path.replace(/^.:\\users\\[^\\]+/i, "")); // not the name of the person's own folder
 // Who an item with only a similar name really belongs to: Windows, Claude, or another app whose name it carries at least as fully.
 function namedAfter(app, path) {
   if (/^.:\\program files( \(x86\))?\\windows /i.test(path)) return "Windows";
-  if (/claude/i.test(path.replace(/^.:\\users\\[^\\]+/i, ""))) return "Claude"; // not the name of the person's own folder
+  if (claude(path)) return "Claude";
   const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.(lnk|url)$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
   return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
 }
@@ -698,8 +699,8 @@ const appSize = (app, items) => Math.max(app.estimate || 0, outer(items).reduce(
 async function scanAll(apps) {
   const lists = await run("ps-scan", { APPS: JSON.stringify(apps.map(a => ({ queries: a.queries, own: a.own || "" }))) });
   return apps.map((app, n) => lists[n].items.map(i => {
-    const cut = i.path.lastIndexOf("\\"), owner = usedBy(app, i.path) || (i.match === 1 ? namedAfter(app, i.path) : ""), name = i.path.slice(cut + 1), similar = !owner && i.match === 1 && similarTo(app, name), big = i.size > binSize(i.path);
-    return { ...i, owner, big, name, similar, place: i.path.slice(0, cut), match: owner ? 0 : i.match, ticked: similar || !owner && i.match === 2 && !app.maybe };
+    const cut = i.path.lastIndexOf("\\"), owner = usedBy(app, i.path) || (i.match === 1 || !app.id && claude(i.path) ? namedAfter(app, i.path) : ""), name = i.path.slice(cut + 1), similar = !owner && i.match === 1 && similarTo(app, name), big = i.size > binSize(i.path);
+    return { ...i, owner, big, name, similar, place: i.path.slice(0, cut), match: owner ? 0 : i.match, ticked: similar || !owner && i.match === 2 && !app.maybe && !app.typed };
   }));
 }
 const scan = async app => (await scanAll([app]))[0];
@@ -799,7 +800,7 @@ async function open(app) {
     found = await scan(app);
     sort = { key: "match", down: true };
     if (!app.id && !found.length) message("check", "Nothing found", `No folders or shortcuts match "${app.name}".`);
-    else { details(!!app.maybe); showRows(); }
+    else { details(!!(app.maybe || app.typed)); showRows(); }
     say("");
   } catch (e) { say(""); message("search", "The search did not work", e.message, "Try again", async () => open(app)); }
   setBusy(false);
@@ -825,8 +826,9 @@ function count() {
     : current.id
     ? ticked.length ? `Installed. Uninstalling also removes ${plural(ticked.length)} (${size}).` : "Installed. No extra folders or shortcuts to remove."
     : current.maybe ? `${signs(current) || "No app or game found on this laptop seems to use this, but that is a guess."} Look inside before you tick anything.`
+    : current.typed ? "Not in the list of installed apps, but something may still use these. Look inside before you tick anything."
     : ticked.length ? `Already gone, but ${plural(ticked.length)} left behind (${size}).` : "Already gone. Tick what you want to remove in the details.")
-    + (check && !current.maybe ? ` ${check} more ${check === 1 ? "looks" : "look"} related and will be kept. Tick ${check === 1 ? "it" : "them"} in the details to remove ${check === 1 ? "it" : "them"} too.` : "")
+    + (check && !current.maybe && !current.typed ? ` ${check} more ${check === 1 ? "looks" : "look"} related and will be kept. Tick ${check === 1 ? "it" : "them"} in the details to remove ${check === 1 ? "it" : "them"} too.` : "")
     + (big.length && !current.game ? ` ${plural(big.length)} too big for the Recycle Bin can only be deleted forever.` : "")
     + (kept.length ? ` Kept: ${plural(kept.length)} used by ${[...new Set(kept.map(i => i.owner))].join(", ")}.` : "");
   $("details").hidden = !mine.length;
@@ -951,7 +953,7 @@ function ask(list) {
 
 function showJobs() {
   const [{ app }] = jobs, one = jobs.length === 1, items = jobs.flatMap(jobItems), big = items.filter(i => i.big), installs = jobs.some(j => j.app.id), total = sizeText(jobs.reduce((n, j) => n + jobSize(j), 0));
-  $("confirm-title").textContent = !one ? `Remove these ${jobs.length} apps${total}?` : app.id ? `Uninstall ${app.name}${total}?` : app.game || app.maybe ? `Remove ${app.name}${total}?` : `Remove what ${app.name} left behind${total}?`;
+  $("confirm-title").textContent = !one ? `Remove these ${jobs.length} apps${total}?` : app.id ? `Uninstall ${app.name}${total}?` : app.game || app.maybe || app.typed ? `Remove ${app.name}${total}?` : `Remove what ${app.name} left behind${total}?`;
   $("confirm-text").textContent = !items.length ? (one ? "Its own uninstaller will run." : "Their own uninstallers will run, one after the other.")
     : installs ? `${one ? "Its own uninstaller runs" : "Their own uninstallers run, one after the other,"} first. Then everything still left from this list is removed, including settings, saved logins and other saved data:` : "This will be removed:";
   const names = test => jobs.filter(j => test(j.app)).map(j => j.app.name).join(", ");
@@ -993,7 +995,8 @@ $("no").onclick = () => $("confirm").close();
 async function uninstall(app, step, progress) {
   let stopped = false;
   message("trash", `Uninstalling ${app.name}${step}…`, `${progress} If its uninstaller opens a window, follow the steps there. The leftovers are removed when it has finished.`, "Stop waiting", async () => { stopped = true; });
-  await run("ps-launch", { ID: app.id });
+  const had = (await run("ps-listed", { ID: app.id })).listed;
+  if (had) await run("ps-launch", { ID: app.id }); // else it went meanwhile, perhaps together with another app
   for (let bad = 0; ;) {
     await wait(1000);
     if (stopped) return false;
@@ -1001,6 +1004,7 @@ async function uninstall(app, step, progress) {
       if ((await run("ps-listed", { ID: app.id })).listed) { bad = 0; continue; }
       const list = await readApps(); // the full list once, when the app seems gone
       data = { ...list, removed: data.removed };
+      if (!had && data.installed.some(a => a.name === app.name)) throw new Error("it was updated meanwhile. Open it again and retry"); // the same app under a new id
       if (!data.installed.some(a => a.id === app.id)) return true;
     } catch (e) { if (++bad === 4) throw e; } // one answer at a bad moment does not count
   }
@@ -1057,6 +1061,14 @@ async function clear(app, items, forever, room) {
   return { done, failed };
 }
 
+// An app whose uninstaller has run but whose files are still here moves to the leftovers in the list.
+function leftover(app, mine) {
+  if (!app.id) return app;
+  const rest = { ...app, id: "", estimate: 0 };
+  data.maybe = data.maybe.filter(a => !mine(a)); data.removed = [rest, ...data.removed.filter(a => !mine(a))];
+  return rest;
+}
+
 const stay = event => event.preventDefault(); // closing the window halfway would leave files behind, so the browser asks first
 $("yes").onclick = async () => {
   if ($("yes").disabled || busy) return;
@@ -1066,6 +1078,8 @@ $("yes").onclick = async () => {
   let removed = 0, freed = 0;
   setBusy(true); addEventListener("beforeunload", stay);
   for (const [n, { app, items, size }] of list.entries()) {
+    // Lists read while its uninstaller ran may show its folders as leftovers of an unknown app.
+    const names = app.queries.map(norm), mine = a => sizeKey(a) === sizeKey(app) || !a.id && !a.game && a.queries.some(q => names.includes(norm(q)));
     const step = sizeText(size) + (one ? "" : `, ${n + 1} of ${list.length}`), progress = one ? "" : `${nice(freed)} of ${nice(all)} removed so far.`;
     try {
       if (app.id && !await uninstall(app, step, progress)) { failed.push(`${app.name} (still installed, you stopped waiting)`); again.push(app); continue; }
@@ -1073,22 +1087,15 @@ $("yes").onclick = async () => {
       const result = await clear(app, items, forever, room);
       removed += result.done;
       sizes.delete(sizeKey(app));
-      // Lists read while its uninstaller ran may show its folders as leftovers of an unknown app.
-      const names = app.queries.map(norm), mine = a => sizeKey(a) === sizeKey(app) || !a.id && !a.game && a.queries.some(q => names.includes(norm(q)));
-      if (result.failed.length) {
-        const rest = app.id ? { ...app, id: "", estimate: 0 } : app;
-        failed.push(...result.failed); again.push(rest);
-        if (app.id) { data.maybe = data.maybe.filter(a => !mine(a)); data.removed = [rest, ...data.removed.filter(a => !mine(a))]; }
-        continue;
-      }
+      if (result.failed.length) { failed.push(...result.failed); again.push(leftover(app, mine)); continue; }
       freed += size;
       if (!kept) for (const k of ["removed", "maybe", "games"]) data[k] = data[k].filter(a => !mine(a));
-    } catch (e) { failed.push(`${app.name} (${e.message})`); again.push(app); }
+    } catch (e) { failed.push(`${app.name} (${e.message})`); again.push(data.installed.find(a => a.id === app.id) || data.installed.find(a => app.id && a.name === app.name) || leftover(app, mine)); }
   }
   current = null; found = []; picked.clear(); pickSizes.clear();
   const result = (freed ? `About ${nice(freed)} removed. ` : "") + (!removed ? "" : forever ? `${plural(removed)} deleted forever.` : `${plural(removed)} moved to the Recycle Bin. You can restore from there, or empty it to get the space back.`);
   if (failed.length) {
-    message("folder", one ? `${list[0].app.name} is not fully removed` : `${list.length - again.length} of ${list.length} apps removed`, `${result} Not removed: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}. If something is in use, close it or restart your laptop first.`, "Try again",
+    message("folder", one ? `${list[0].app.name} ${removed ? "is not fully" : "was not"} removed` : `${list.length - again.length} of ${list.length} apps removed`, `${result} Not removed: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}. If something is in use, close it or restart your laptop first.`, "Try again",
       async () => { if (one) return open(again[0]); for (const a of again) { picked.add(sizeKey(a)); measure(a); } showApps(); return bulk(); });
   } else message("check", kept ? "Done" : one ? `${list[0].app.name} is gone` : `${list.length} apps are gone`, result || "Nothing was left behind.", removed && !forever ? "Open Recycle Bin" : "", openBin);
   say(failed.length ? `Not removed: ${failed.join("; ")}` : "", failed.length > 0);
