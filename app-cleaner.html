@@ -358,13 +358,35 @@ if ($mui) { foreach ($v in $mui.GetValueNames()) { if ($v -match '^(.+\.exe)\.(F
 $store = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store')
 if ($store) { foreach ($v in $store.GetValueNames()) { if ($v -like '*.exe' -and -not $ran.ContainsKey($v)) { $ran[$v] = '' } } }
 $removed = @{}
+# True if the folder starts with the name of an app that is still here: Claude-Data belongs to Claude.
+function Test-Kept([string]$folder) {
+  $start = ''
+  foreach ($word in $folder -csplit '[^\p{L}\p{Nd}]+|(?<=\p{Ll})(?=\p{Lu})') { $start += Get-Norm $word; if ($start.Length -ge 4 -and -not $generic.Contains($start) -and $names.Contains($start)) { return $true } }
+  return $false
+}
+# True if a program is still in the folder, so the app may be alive. Uninstallers and updaters are often left behind and do not count.
+function Test-Program([string]$path) {
+  $todo = [Collections.Generic.Queue[string]]::new(); $todo.Enqueue($path); $seen = 0
+  while ($todo.Count -and $seen -lt 400) {
+    $seen++
+    try { foreach ($e in [IO.DirectoryInfo]::new($todo.Dequeue()).EnumerateFileSystemInfos()) {
+      $a = [int]$e.Attributes
+      if ($a -band 16) { if (-not ($a -band 1024)) { $todo.Enqueue($e.FullName) } }
+      elseif ($e.Extension -eq '.exe' -and $e.Name -notmatch 'unins|updat|setup|install|crash|squirrel') { return $true }
+    } } catch { }
+  }
+  return $false
+}
 foreach ($p in $ran.Keys) {
   $root = $roots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') } | Sort-Object Length -Descending | Select-Object -First 1
   if (-not $root -or [IO.File]::Exists($p)) { continue }
   $parts = @($p.Substring($root.Length + 1).Split('\') | Where-Object { $_ -ne 'Programs' })
-  if ($parts.Count -lt 2 -or -not (Test-Name $parts[0])) { continue }
+  # Deep inside a folder it is something the person made or a tool, not the app itself.
+  if ($parts.Count -lt 2 -or $parts.Count -gt 5 -or -not (Test-Name $parts[0])) { continue }
   $folder = $parts[0]; $f = Get-Norm $folder
   if ($names.Contains($f) -or @($used | Where-Object { ($_.path + '\') -like ('*\' + [Management.Automation.WildcardPattern]::Escape($folder) + '\*') }).Count) { continue }
+  if (Test-Kept $folder) { continue }
+  if (-not $removed[$f] -and @(@($dataRoots) + ($local + '\Programs') | Where-Object { Test-Program ($_ + '\' + $folder) }).Count) { continue }
   # Use the program's own name only if it resembles the folder: helpers such as updaters have other names.
   $title = $ran[$p]; $t = Get-Norm $title
   if (-not $removed[$f]) { $removed[$f] = @{ id = ''; name = $folder; queries = @($folder); own = '' } }
