@@ -17,7 +17,7 @@ Most uninstallers leave folders, settings and shortcuts on your disk. App Cleane
 - **Similar names included:** also picks files that carry the app's full name, and tells you which ones other apps still use
 - **Several apps at once:** tick the apps you want to remove, see the total size and confirm once
 - **Your choice of removal:** move files to the Recycle Bin, or delete them forever
-- **Storage by app:** see which apps use the most space
+- **Storage by app:** see which apps use the most space, on one drive or on all of them
 - **Wide coverage:** desktop apps, Microsoft Store apps and games in `Games` or Steam folders
 
 | Choose how to remove | See what uses your space |
