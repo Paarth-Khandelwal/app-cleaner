@@ -256,7 +256,7 @@ function Get-Size([string]$path) {
 function Split-Command([string]$c) {
   $c = [Environment]::ExpandEnvironmentVariables($c.Trim()); $q = [string][char]34
   if ($c.StartsWith($q) -and $c.IndexOf($q, 1) -gt 0) { $i = $c.IndexOf($q, 1); $exe = $c.Substring(1, $i - 1); $rest = $c.Substring($i + 1) }
-  elseif ($c -match '^(.+?\.exe)(.*)$') { $exe = $matches[1]; $rest = $matches[2] }
+  elseif ($c -match '^(.+?\.(?:exe|cmd|bat)\b)(.*)$') { $exe = $matches[1]; $rest = $matches[2] }
   else { $exe, $rest = $c.Split(' ', 2) }
   return @($exe, ([string]$rest).Trim())
 }
@@ -305,11 +305,22 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $loc = ([string]$a.GetValue('InstallLocation')).Trim(([string][char]34 + ' \/').ToCharArray())
     if ($loc -match '^[a-z]:[\\/]') { try { $loc = [IO.Path]::GetFullPath($loc) } catch { } } # some use / or short names
     if ($loc) { $places += $loc; $locs.Add($loc) }
+    $dir = ''
     if ($cmd) { $exe = (Split-Command $cmd)[0]; if ($exe.Contains('\')) { $dir = $exe.Substring(0, $exe.LastIndexOf('\')); $places += $dir; $locs.Add($dir) } }
+    $there = $loc -and [IO.Directory]::Exists($loc)
+    $queries = @(Get-Clean $n); $own = @()
+    # Installed outside the usual folders, such as E:\Apps\Krita. Its folder is its own only if it carries the app's name.
+    if ($there -and $loc -match '^[a-z]:\\[^\\]' -and $loc -notmatch '^.:\\windows(\\|$)' -and -not (Test-InRoot $loc) -and -not @($roots | Where-Object { ($_ + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') }).Count) {
+      $used.Add(@{ id = $id; name = $n; path = $loc; hidden = $hidden })
+      $leaf = $loc.Substring($loc.LastIndexOf('\') + 1); $l = Get-Norm $leaf; $c = Get-Norm $queries[0]
+      if ($loc.Split('\').Count -gt 2 -and (Test-Name $leaf) -and $c.Length -ge 3 -and ($l.Contains($c) -or $c.Contains($l))) { $own += $loc }
+    }
     $places = @($places | Where-Object { Test-InRoot $_ })
     foreach ($p in $places) { $used.Add(@{ id = $id; name = $n; path = $p; hidden = $hidden }) }
-    $queries = @(Get-Clean $n); $own = @()
+    # An uninstaller somewhere else than the app is another program's, such as Steam for its games. Its name says nothing about this app.
+    $other = $there -and $dir -and -not ($dir + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') -and -not ($loc + '\').StartsWith($dir + '\', 'OrdinalIgnoreCase')
     foreach ($p in $places) {
+      if ($other -and $p -eq $dir) { foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }; continue }
       $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
       $own += @(Get-Own $p)
       foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }
@@ -320,7 +331,7 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
     foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
     foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
-    if (-not $hidden -and $key -ne 'App Cleaner') { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
+    if (-not $hidden -and $key -ne 'App Cleaner') { $apps[$n] = @{ id = $id; name = $n; queries = @($queries | Select-Object -Unique); own = $own -join [char]10; at = $(if ($there) { $loc } else { '' }); estimate = 1024 * [long]$a.GetValue('EstimatedSize') } }
   } }
 } }
 # A hidden entry with the name of a listed app is a part of that app, not another app.
@@ -424,10 +435,13 @@ foreach ($v in Get-CimInstance Win32_Volume) { if ($v.DriveLetter) {
 Write-Result @{ games = @($games.Values | Sort-Object { $_.name }); bins = $bins; maybe = @($maybe.Values | Where-Object { -not $busy.Contains((Get-Norm $_.name)) } | Sort-Object { $_.name }); installed = @($apps.Values | Sort-Object { $_.name }); removed = @($removed.Values); used = $used.ToArray() }
 </script>
 <script type="text/plain" id="ps-scan">
-$wanted = @((Get-Text '@QUERIES@').Split([char]10) | ForEach-Object { Get-Norm $_ } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique)
-$own = @((Get-Text '@OWN@').Split([char]10) | Where-Object { $_ })
+# Looks for several apps in one walk through the folders, because the walk is the slow part.
+$apps = @(foreach ($x in (ConvertFrom-Json (Get-Text '@APPS@'))) { @{ found = @{}; own = @($x.own.Split([char]10) | Where-Object { $_ })
+  wanted = @($x.queries | ForEach-Object { Get-Norm $_ } | Where-Object { $_.Length -ge 3 } | Select-Object -Unique) } })
+# One quick look tells whether a name can belong to any of the apps at all.
+$words = @($apps | ForEach-Object { $_.wanted }) -join '|'; $any = [regex]::new(($words -replace '(?<=[^|])s+(?=\||$)', ''))
 # 0 = no match, 1 = check first, 2 = same name (ignoring spaces, capitals and a final s)
-function Get-Match([string]$f) {
+function Get-Match([string]$f, $wanted) {
   $best = 0
   if ($f.Length -lt 3 -or $protected.Contains($f)) { return 0 }
   foreach ($app in $wanted) {
@@ -435,6 +449,11 @@ function Get-Match([string]$f) {
     elseif ($f.Contains($app) -or ($f.Length -ge 4 -and $app.Contains($f) -and -not $generic.Contains($f))) { $best = 1 }
   }
   return $best
+}
+$sizes = @{}
+function Add-Found($app, [string]$path, [int]$match) {
+  if (-not $sizes.ContainsKey($path)) { $sizes[$path] = Get-Size $path }
+  $app.found[$path] = @{ path = $path; match = $match; size = $sizes[$path]; file = $false }
 }
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $places = [ordered]@{}
@@ -444,38 +463,47 @@ $places[[IO.Path]::Combine($local, 'Programs')] = 3
 # On the Desktop look only at shortcuts: folders there are the user's own.
 foreach ($n in 'DesktopDirectory', 'CommonDesktopDirectory') { $places[[Environment]::GetFolderPath($n)] = 0 }
 $todo = [Collections.Generic.Stack[object]]::new()
-foreach ($p in $places.Keys) { if ($p) { $todo.Push(@($p, $places[$p])) } }
-$found = @{}
+foreach ($p in $places.Keys) { if ($p) { $todo.Push(@($p, $places[$p], $apps)) } }
 while ($todo.Count) {
-  $dir, $levels = $todo.Pop()
+  $dir, $levels, $open = $todo.Pop() # open: the apps that have not found their own folder on the way here
   try { foreach ($e in [IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos()) {
     $a = [int]$e.Attributes
     if (-not ($a -band 16)) {
-      $m = 0
-      if ($e.Extension -eq '.lnk') { $m = Get-Match (Get-Norm ([IO.Path]::GetFileNameWithoutExtension($e.Name))) }
+      $link = $e.Extension -in '.lnk', '.url'
       # A log counts only right inside a top folder, and if one whole part of its name is the app's name, like velopack\velopack_myapp.log
-      elseif ($levels -eq 2 -and $e.Extension -eq '.log') { foreach ($part in ($e.Name -split '[_\-. ]')) { if ((Get-Match (Get-Norm $part)) -eq 2) { $m = 2 } } }
-      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = $e.Length; file = $true } }
+      if (-not $link -and -not ($levels -eq 2 -and $e.Extension -eq '.log')) { continue }
+      foreach ($app in $open) {
+        $m = 0
+        if ($link) { $m = Get-Match (Get-Norm ([IO.Path]::GetFileNameWithoutExtension($e.Name))) $app.wanted }
+        else { foreach ($part in ($e.Name -split '[_\-. ]')) { if ((Get-Match (Get-Norm $part) $app.wanted) -eq 2) { $m = 2 } } }
+        if ($m) { $app.found[$e.FullName] = @{ path = $e.FullName; match = $m; size = $e.Length; file = $true } }
+      }
     } elseif ($levels -and -not ($a -band 1024) -and -not $places.Contains($e.FullName)) {
-      $f = Get-Norm $e.Name
-      $m = Get-Match $f
-      # Inside another folder the same name may be a part of some other app, unless Windows says it is this app's own folder.
-      if ($m -eq 2 -and $levels -ne 3 -and $own -notcontains $e.FullName) { $m = 1 }
-      if ($m) { $found[$e.FullName] = @{ path = $e.FullName; match = $m; size = (Get-Size $e.FullName); file = $false } }
-      elseif (-not $protected.Contains($f)) { $todo.Push(@($e.FullName, ($levels - 1))) }
+      $f = $skip.Replace($e.Name.ToLowerInvariant(), ''); $rest = $open
+      if ($protected.Contains($f)) { continue }
+      if ($f.Length -ge 3 -and ($any.IsMatch($f) -or $words.Contains($f))) {
+        $rest = @(foreach ($app in $open) {
+          $m = Get-Match $f $app.wanted
+          # Inside another folder the same name may be a part of some other app, unless Windows says it is this app's own folder.
+          if ($m -eq 2 -and $levels -ne 3 -and $app.own -notcontains $e.FullName) { $m = 1 }
+          if ($m) { Add-Found $app $e.FullName $m } else { $app }
+        })
+      }
+      if ($rest.Count) { $todo.Push(@($e.FullName, ($levels - 1), $rest)) }
     }
   } } catch { }
 }
-foreach ($p in $own) { if ([IO.Directory]::Exists($p) -and -not ([int][IO.File]::GetAttributes($p) -band 1024)) { $found[$p] = @{ path = $p; match = 2; size = (Get-Size $p); file = $false } } }
 # Game saves, and hidden folders in the user's own folder, such as .vscode. Only suggested.
 $home1 = [Environment]::GetFolderPath('UserProfile')
 $saves = foreach ($p in ($home1 + '\Saved Games'), ([Environment]::GetFolderPath('MyDocuments') + '\My Games')) { if ([IO.Directory]::Exists($p)) { [IO.DirectoryInfo]::new($p).EnumerateDirectories() } }
-foreach ($d in @([IO.DirectoryInfo]::new($home1).EnumerateDirectories('.*')) + @($saves | Where-Object { $_ })) {
-  if ((Get-Match (Get-Norm $d.Name)) -and -not ([int]$d.Attributes -band 1024)) { $found[$d.FullName] = @{ path = $d.FullName; match = 1; size = (Get-Size $d.FullName); file = $false } }
-}
-# Skip anything that sits inside another found folder, so nothing is counted or moved twice.
-$all = @($found.Values)
-Write-Result @($all | Where-Object { $i = $_; -not @($all | Where-Object { $_.match -ge $i.match -and $i.path.StartsWith($_.path + '\', 'OrdinalIgnoreCase') }).Count })
+$extra = @(@([IO.DirectoryInfo]::new($home1).EnumerateDirectories('.*')) + @($saves) | Where-Object { $_ -and -not ([int]$_.Attributes -band 1024) })
+Write-Result @(foreach ($app in $apps) {
+  foreach ($p in $app.own) { if ([IO.Directory]::Exists($p) -and -not ([int][IO.File]::GetAttributes($p) -band 1024)) { Add-Found $app $p 2 } }
+  foreach ($d in $extra) { if (Get-Match (Get-Norm $d.Name) $app.wanted) { Add-Found $app $d.FullName 1 } }
+  # Skip anything that sits inside another found folder, so nothing is counted or moved twice.
+  $all = @($app.found.Values)
+  @{ items = @($all | Where-Object { $i = $_; -not @($all | Where-Object { $_.match -ge $i.match -and $i.path.StartsWith($_.path + '\', 'OrdinalIgnoreCase') }).Count }) }
+})
 </script>
 <script type="text/plain" id="ps-storage">
 # Space on every built-in drive, and the program files of Store apps, which live in a folder that Windows manages.
@@ -616,7 +644,7 @@ async function readApps() {
 function usedBy(app, path) {
   const p = path.toLowerCase(), overlaps = other => { const q = other.toLowerCase(); return q === p || q.startsWith(p + "\\") || p.startsWith(q + "\\"); };
   // Also folders that belong to another app without being its program folder, such as one that two apps share.
-  return (data.used.find(u => u.id !== app.id && overlaps(u.path)) || data.installed.find(a => a.id !== app.id && a.own && a.own.split("\n").some(overlaps)))?.name;
+  return (data.used.find(u => u.id !== app.id && overlaps(u.path)) || data.installed.find(a => a.id !== app.id && a.own && a.own.split("\n").some(overlaps)) || data.games.find(g => sizeKey(g) !== sizeKey(app) && overlaps(g.own)))?.name;
 }
 
 const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
@@ -624,7 +652,7 @@ const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
 function namedAfter(app, path) {
   if (/^.:\\program files( \(x86\))?\\windows /i.test(path)) return "Windows";
   if (/claude/i.test(path.replace(/^.:\\users\\[^\\]+/i, ""))) return "Claude"; // not the name of the person's own folder
-  const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.lnk$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
+  const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.(lnk|url)$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
   return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
 }
 // True if the name holds the app's name as whole words: UnityHub and unity-updater for Unity, but not Community.
@@ -643,12 +671,28 @@ const outer = items => items.filter(i => !items.some(o => i.path.toLowerCase().s
 // Windows' own estimate is used when it is larger: some program files sit in places this app does not search.
 const appSize = (app, items) => Math.max(app.estimate || 0, outer(items).reduce((n, i) => n + i.size, 0));
 
-async function scan(app) {
-  const items = await run("ps-scan", { QUERIES: app.queries.join("\n"), OWN: app.own || "" });
-  return items.map(i => {
+// Finds everything that belongs to these apps, in one walk through the folders. Gives one list per app.
+async function scanAll(apps) {
+  const lists = await run("ps-scan", { APPS: JSON.stringify(apps.map(a => ({ queries: a.queries, own: a.own || "" }))) });
+  return apps.map((app, n) => lists[n].items.map(i => {
     const cut = i.path.lastIndexOf("\\"), owner = usedBy(app, i.path) || (i.match === 1 ? namedAfter(app, i.path) : ""), name = i.path.slice(cut + 1), similar = !owner && i.match === 1 && similarTo(app, name), big = i.size > binSize(i.path);
     return { ...i, owner, big, name, similar, place: i.path.slice(0, cut), match: owner ? 0 : i.match, ticked: similar || !owner && i.match === 2 && !app.maybe };
-  });
+  }));
+}
+const scan = async app => (await scanAll([app]))[0];
+
+// Scans many apps, up to 12 in one go and three goes at a time. left() gives the apps still to do.
+async function scanEach(left, got) {
+  const taken = new Set();
+  await Promise.all([1, 2, 3].map(async () => {
+    for (;;) {
+      const some = [];
+      for (const a of left()) if (some.length < 12 && JSON.stringify(some).length < 10000 && !taken.has(sizeKey(a))) { taken.add(sizeKey(a)); some.push(a); }
+      if (!some.length) return;
+      const lists = await scanAll(some);
+      some.forEach((a, n) => got(a, lists[n]));
+    }
+  }));
 }
 
 const signs = app => [app.saves && "This seems to hold saves, such as game progress.", app.recent && "Something changed in it in the last 14 days, so it may still be in use."].filter(Boolean).join(" ");
@@ -689,9 +733,7 @@ async function loadApps() {
     data = { ...list, removed: [] };
     showApps();
     // List a removed app only if it really left something behind.
-    for (const app of removed) {
-      if ((await scan(app).catch(() => [])).some(i => i.ticked && i.match === 2)) { data.removed.push(app); showApps(); }
-    }
+    await scanEach(() => removed, (app, items) => { if (items.some(i => i.ticked && i.match === 2)) { data.removed.push(app); showApps(); } }).catch(() => {});
     // Only over the first message, never over something the person has opened meanwhile.
     if (data.removed.length && !$("message").hidden && $("message-title").textContent === welcome) {
       const names = data.removed.map(a => a.name).join(", ");
@@ -804,7 +846,7 @@ $("heads").onclick = event => {
 };
 
 // ---- storage ----
-const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name;
+const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name + (app.game ? app.own : "");
 let measuring = false, space, onDrive = ""; // onDrive: the drive to show, or "" for all of them
 const driveOf = path => path.slice(0, 2).toUpperCase();
 
@@ -812,12 +854,14 @@ const driveOf = path => path.slice(0, 2).toUpperCase();
 function byDrive(app, items) {
   const parts = {}, add = (path, size) => { if (size > 0) parts[driveOf(path)] = (parts[driveOf(path)] || 0) + size; }, store = space.programs[app.id];
   for (const i of outer(items)) add(i.path, i.size);
-  add(app.own || space.windows, appSize(app, items) - outer(items).reduce((n, i) => n + i.size, 0));
+  add(app.at || app.own || space.windows, appSize(app, items) - outer(items).reduce((n, i) => n + i.size, 0));
   if (store) add(store.path, store.size);
   return parts;
 }
 
 function showStorage() {
+  if ($("storage").hidden) return;
+  if ($("sizes").matches(":active")) return setTimeout(showStorage, 200); // a click on a row gets lost if the row is replaced under it
   const all = everything(), here = i => !onDrive || driveOf(i.path) === onDrive, drives = space.drives.filter(d => !onDrive || d.name === onDrive);
   const free = drives.reduce((n, d) => n + d.free, 0), room = drives.reduce((n, d) => n + d.total, 0), names = new Intl.ListFormat("en").format(drives.map(d => d.name));
   const list = all.filter(a => sizes.has(sizeKey(a))).map(app => { const { shared, parts } = sizes.get(sizeKey(app)); return { app, shared: shared.filter(here), size: onDrive ? parts[onDrive] || 0 : Object.values(parts).reduce((n, s) => n + s, 0) }; }).filter(x => x.size).sort((a, b) => b.size - a.size);
@@ -845,7 +889,7 @@ function showStorage() {
 async function storage() {
   if (busy || !data) return;
   current = null; found = []; showApps(); count(); menu(false);
-  show("skeleton"); say("Reading your drive…");
+  show("skeleton"); say("Reading your drives…");
   try {
     space = await run("ps-storage");
     if (!space.drives.some(d => d.name === onDrive)) onDrive = "";
@@ -854,17 +898,17 @@ async function storage() {
     show("storage"); showStorage();
     if (measuring) return;
     measuring = true;
-    const todo = everything().filter(a => !sizes.has(sizeKey(a)));
-    await Promise.all([1, 2, 3, 4].map(async () => {
-      for (let app; app = todo.shift();) {
-        const items = await scan(app).catch(() => []), own = (app.own || "").split("\n");
-        const shared = items.filter(i => i.owner && own.includes(i.path));
+    try {
+      await scanEach(() => everything().filter(a => !sizes.has(sizeKey(a))), (app, items) => {
+        const own = (app.own || "").split("\n"), shared = items.filter(i => i.owner && own.includes(i.path));
         sizes.set(sizeKey(app), { shared, parts: byDrive(app, [...shared, ...items.filter(i => i.similar || i.match === 2)]) });
-        if (!$("storage").hidden) showStorage();
-      }
-    }));
-    measuring = false;
-  } catch (e) { say(""); message("search", "Could not measure your storage", e.message, "Try again", storage); }
+        showStorage();
+      });
+    } finally { measuring = false; }
+  } catch (e) {
+    if (current || busy || $("storage").hidden && $("skeleton").hidden) return; // something else is on screen by now
+    say(""); message("search", "Could not measure your storage", e.message, "Try again", storage);
+  }
 }
 $("storage-open").onclick = storage;
 
@@ -908,7 +952,7 @@ function showJobs() {
   $("similar-text").textContent = `Also remove ${similar} with a similar name`;
   choose();
 }
-$("similar").onchange = showJobs;
+$("similar").onchange = () => { const forever = $("how-forever").checked; showJobs(); if (forever) { $("how-forever").checked = true; choose(); } };
 
 // Deleting forever needs its own tick, so it cannot happen by pressing one button too fast.
 function choose() {
@@ -1061,9 +1105,9 @@ async function bulk() {
   menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} apps…`);
   setBusy(true);
   try {
-    const list = apps.map(app => ({ app })), todo = [...list];
+    const list = apps.map(app => ({ app }));
     // Only items with the same name, never the "Check first" ones: those need a look in the details.
-    await Promise.all([1, 2, 3, 4].map(async () => { for (let j; j = todo.shift();) { const all = await scan(j.app); j.items = all.filter(i => i.match === 2); j.similar = all.filter(i => i.similar); } }));
+    await scanEach(() => apps, (app, all) => { const j = list.find(j => j.app === app); j.items = all.filter(i => i.match === 2); j.similar = all.filter(i => i.similar); });
     setBusy(false); say("");
     const ready = list.filter(j => j.app.id || j.items.length || j.similar.length);
     if (!ready.length) return message("check", "Nothing found", "These apps left nothing that can be removed.");
