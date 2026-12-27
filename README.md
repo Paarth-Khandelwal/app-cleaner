@@ -40,18 +40,23 @@ Most uninstallers leave folders, settings and shortcuts on your disk. App Cleane
 
 Made for Windows 11. Once downloaded, it needs no internet, no account and no other programs.
 
-1. **[Download App Cleaner (ZIP)](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip)**.
-2. Right-click the ZIP file and choose **Extract All**.
-3. In the new folder, open **Setup**.
-4. Click **Next**, tick the box to allow access to your files, and click **Install**.
+1. **[Download AppCleanerSetup.exe](https://github.com/Paarth-Khandelwal/app-cleaner/releases/latest/download/AppCleanerSetup.exe)** and open it.
+2. Click **Next**, tick the box to allow access to your files, and click **Install**.
+3. Click **Finish**. App Cleaner opens, and stays on your Desktop and in your Start menu.
 
-App Cleaner is then on your Desktop and in your Start menu.
+The file is not signed with a paid certificate, so your browser or Windows may show a warning. If you see **Windows protected your PC**, choose **More info**, then **Run anyway**. Do this only for a file you downloaded from this page. PCs with Smart App Control on, and some work or school PCs, do not allow it.
 
-If Windows blocks Setup, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**. It opens the same window.
+<details>
+<summary>Install from the ZIP, or try it without installing</summary>
 
-To try it without installing, right-click `Start-AppCleaner.ps1` and choose **Run with PowerShell**.
+1. [Download the ZIP](https://github.com/Paarth-Khandelwal/app-cleaner/archive/refs/heads/main.zip), right-click it and choose **Extract All**.
+2. In the new folder, open **Setup**. It shows the same window. If Windows blocks it, right-click `Install-AppCleaner.ps1` and choose **Run with PowerShell**.
 
-A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards. Windows may ask before it runs a downloaded file. On a work or school PC, scripts may be turned off.
+To try App Cleaner without installing, right-click `Start-AppCleaner.ps1` and choose **Run with PowerShell**.
+
+</details>
+
+A small PowerShell window stays minimized while App Cleaner is open, and closes by itself afterwards.
 
 **To remove it:** close App Cleaner, open **Settings > Apps > Installed apps**, find App Cleaner and choose **Uninstall**.
 
@@ -71,6 +76,12 @@ python -X utf8 src/build.py src
 
 This creates `app-cleaner.html`, and `mock.html`, a test page with sample data that never touches real files.
 
+```bash
+python -X utf8 src/build_setup.py
+```
+
+This creates `AppCleanerSetup.exe` with the C# compiler that is part of Windows.
+
 ```
 Setup.cmd               Opens the setup window
 Install-AppCleaner.ps1  Setup window and uninstaller
@@ -82,6 +93,8 @@ src/
   ps.html               PowerShell scripts that read Windows and remove files
   app.js                Interface logic
   build.py              Joins the parts into one file
+  setup.cs              The one-file installer
+  build_setup.py        Makes AppCleanerSetup.exe
 docs/
   brand-guidelines.md   Colours, sizes and wording
   images/               Screenshots

@@ -23,7 +23,7 @@ function Install-App {
   }
   $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($entry)
   $values = @{
-    DisplayName = 'App Cleaner'; DisplayVersion = '0.2.5'; Publisher = 'Paarth Khandelwal'
+    DisplayName = 'App Cleaner'; DisplayVersion = '0.2.6'; Publisher = 'Paarth Khandelwal'
     DisplayIcon = "$folder\app-cleaner.ico"; InstallLocation = $folder
     UninstallString = "`"$powershell`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File `"$folder\Install-AppCleaner.ps1`" -Uninstall"
     EstimatedSize = [int]((Get-ChildItem -LiteralPath $folder | Measure-Object Length -Sum).Sum / 1KB); NoModify = 1; NoRepair = 1
@@ -104,6 +104,6 @@ $next.Add_Click({
   }
 })
 $cancel.Add_Click({ $form.Close() })
-$form.Add_Shown({ $form.Activate() })
+$form.Add_Shown({ $form.TopMost = $true; $form.Activate(); $form.TopMost = $false })  # else it can open behind other windows
 Show-Page 0
 [void]$form.ShowDialog()
