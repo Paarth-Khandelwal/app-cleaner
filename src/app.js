@@ -373,7 +373,7 @@ async function clear(app, items, forever, room) {
     if (locked.length) {
       say("Windows may ask for permission. Choose Yes to finish.");
       for (const PATHS of parts(locked.map(r => r.path))) await run("ps-admin", { SCRIPT: script("ps-delete", { PATHS }) });
-      for (const r of locked) if (!await desktop.fs.exists(r.path)) r.problem = "";
+      for (const r of locked) if (!await desktop.fs.exists(r.path) && !await desktop.fs.exists(r.path + ".deleting")) r.problem = "";
     }
     for (const { path, problem } of results) { if (problem) failed.push(`${path} (${problem})`); else done++; }
     return { done, failed };
@@ -389,7 +389,7 @@ async function clear(app, items, forever, room) {
         if (await desktop.fs.exists(path)) throw new Error("it is still there");
         done++; room[drive] -= size; break;
       } catch (e) {
-        if (tries === 3) { failed.push(`${path} (${e.message})`); break; }
+        if (tries === 3 || !await desktop.fs.exists(path)) { failed.push(`${path} (${e.message})`); break; }
         await wait(2000);
       }
     }
