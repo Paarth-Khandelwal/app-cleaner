@@ -441,13 +441,14 @@ async function clear(app, items, forever, room) {
   return { done, failed };
 }
 
+const stay = event => event.preventDefault(); // closing the window halfway would leave files behind, so the browser asks first
 $("yes").onclick = async () => {
   if ($("yes").disabled || busy) return;
   const list = jobs.map(j => ({ app: j.app, items: jobItems(j), size: jobSize(j) })), all = list.reduce((n, j) => n + j.size, 0), forever = $("how-forever").checked && $("sure").checked, one = list.length === 1, room = {}, failed = [], again = [];
   const kept = one && found.some(i => i.match === 2 && !i.ticked && !list[0].items.includes(i));
   $("confirm").close();
   let removed = 0, freed = 0;
-  setBusy(true);
+  setBusy(true); addEventListener("beforeunload", stay);
   for (const [n, { app, items, size }] of list.entries()) {
     const step = sizeText(size) + (one ? "" : `, ${n + 1} of ${list.length}`), progress = one ? "" : `${nice(freed)} of ${nice(all)} removed so far.`;
     try {
@@ -475,7 +476,7 @@ $("yes").onclick = async () => {
       async () => { if (one) return open(again[0]); for (const a of again) { picked.add(sizeKey(a)); measure(a); } showApps(); return bulk(); });
   } else message("check", kept ? "Done" : one ? `${list[0].app.name} is gone` : `${list.length} apps are gone`, result || "Nothing was left behind.", removed && !forever ? "Open Recycle Bin" : "", openBin);
   say(failed.length ? `Not removed: ${failed.join("; ")}` : "", failed.length > 0);
-  setBusy(false); showApps();
+  removeEventListener("beforeunload", stay); setBusy(false); showApps();
 };
 
 // ---- several apps at once ----
@@ -509,7 +510,7 @@ async function bulk() {
   if (busy) return;
   const apps = everything().filter(a => picked.has(sizeKey(a)));
   if (!apps.length) return;
-  menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} apps…`);
+  menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} app${apps.length === 1 ? "" : "s"}…`);
   setBusy(true);
   try {
     const list = apps.map(app => ({ app }));
