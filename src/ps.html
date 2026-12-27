@@ -56,6 +56,8 @@ function Get-Own([string]$p) {
 }
 function Test-InRoot([string]$p) { foreach ($r in $roots) { if ($p.StartsWith($r + '\', 'OrdinalIgnoreCase')) { return $true } }; return $false }
 function Test-Name([string]$s) { $f = Get-Norm $s; return $f.Length -ge 3 -and -not $protected.Contains($f) -and -not $generic.Contains($f) }
+# The two slow questions about Store apps run in the background while the registry is read.
+$start1, $store1 = foreach ($c in 'Get-StartApps', 'Get-AppxPackage') { $p = [PowerShell]::Create().AddScript($c); @{ shell = $p; job = $p.BeginInvoke() } }
 $apps = @{}; $used = [Collections.Generic.List[object]]::new(); $locs = [Collections.Generic.List[string]]::new(); $games = @{}; $names = [Collections.Generic.HashSet[string]]::new(); $known = [Collections.Generic.HashSet[string]]::new()
 foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64', 'Registry32') {
   if ($hive -eq 'CurrentUser' -and $view -eq 'Registry32') { continue } # the same list again
@@ -94,8 +96,8 @@ foreach ($u in $used) { if ($u.hidden -and $apps[$u.name]) { $u.id = $apps[$u.na
 $inUse = [Collections.Generic.HashSet[string]]::new([string[]]@($names | Where-Object { $_.Length -ge 5 -and -not $generic.Contains($_) }))
 # Apps from the Microsoft Store. Listed: those in the Start menu that Windows lets people remove.
 # Left out: the Store itself, and Claude, because this app runs inside it.
-$start = @{}; foreach ($s in Get-StartApps) { if ($s.AppID -match '^(.+)!' -and -not $start[$matches[1]]) { $start[$matches[1]] = $s.Name } }
-foreach ($x in Get-AppxPackage) {
+$start = @{}; foreach ($s in $start1.shell.EndInvoke($start1.job)) { if ($s.AppID -match '^(.+)!' -and -not $start[$matches[1]]) { $start[$matches[1]] = $s.Name } }
+foreach ($x in $store1.shell.EndInvoke($store1.job)) {
   foreach ($word in @($x.Name) + $x.Name.Split('.')) { [void]$known.Add((Get-Norm $word)) }
   $n = $start[$x.PackageFamilyName]
   if (-not $n) { continue }
@@ -243,11 +245,11 @@ $all = @($found.Values)
 Write-Result @($all | Where-Object { $i = $_; -not @($all | Where-Object { $_.match -ge $i.match -and $i.path.StartsWith($_.path + '\', 'OrdinalIgnoreCase') }).Count })
 </script>
 <script type="text/plain" id="ps-storage">
-# Drive space, and the program files of Store apps, which live in a folder that Windows manages.
+# Space on every built-in drive, and the program files of Store apps, which live in a folder that Windows manages.
 $programs = @{}
-foreach ($x in Get-AppxPackage) { if (-not $x.IsFramework -and -not $x.NonRemovable -and $x.InstallLocation) { $programs['Store|' + $x.PackageFullName] = Get-Size $x.InstallLocation } }
-$drive = [IO.DriveInfo]::new([Environment]::GetFolderPath('Windows').Substring(0, 1))
-Write-Result @{ name = $drive.Name.TrimEnd('\'); total = $drive.TotalSize; free = $drive.AvailableFreeSpace; programs = $programs }
+foreach ($x in Get-AppxPackage) { if (-not $x.IsFramework -and -not $x.NonRemovable -and $x.InstallLocation) { $programs['Store|' + $x.PackageFullName] = @{ path = $x.InstallLocation; size = Get-Size $x.InstallLocation } } }
+$drives = foreach ($d in [IO.DriveInfo]::GetDrives()) { if ($d.DriveType -eq 'Fixed' -and $d.IsReady) { @{ name = $d.Name.TrimEnd('\'); total = $d.TotalSize; free = $d.AvailableFreeSpace } } }
+Write-Result @{ windows = [Environment]::GetFolderPath('Windows').Substring(0, 2); drives = @($drives); programs = $programs }
 </script>
 <script type="text/plain" id="ps-delete">
 # Deletes for good, only after the person chose that. Refuses Windows' own and shared folders whatever it is asked.
@@ -295,6 +297,17 @@ Write-Result @($out)
 # Runs ps-delete once more as administrator. Windows itself asks the person first.
 $run = '& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''@SCRIPT@''))))'
 try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-NonInteractive', '-Command', $run -ErrorAction Stop; Write-Result @{ ran = $true } } catch { Write-Result @{ ran = $false } }
+</script>
+<script type="text/plain" id="ps-listed">
+# Is this one app still installed? Much quicker than reading the whole list.
+$ErrorActionPreference = 'Stop'
+$hive, $view, $key = (Get-Text '@ID@').Split('|', 3)
+if ($hive -eq 'Store') { $listed = [bool](Get-AppxPackage | Where-Object { $_.PackageFullName -eq $view }) }
+else {
+  $a = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view).OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\' + $key)
+  $listed = $null -ne $a -and [bool][string]$a.GetValue('DisplayName')
+}
+Write-Result @{ listed = $listed }
 </script>
 <script type="text/plain" id="ps-launch">
 $ErrorActionPreference = 'Stop'

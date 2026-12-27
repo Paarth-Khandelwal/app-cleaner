@@ -76,6 +76,7 @@ main.wide{grid-column:1/-1;margin-left:12px}
 #storage{flex:1;min-height:0;display:flex;flex-direction:column}
 #storage[hidden]{display:none}
 #drive{flex:none;display:grid;gap:var(--s-2);padding:var(--s-4) var(--s-5);border-bottom:1px solid var(--line)}#drive p{color:var(--text-2)}
+#drives{display:flex;flex-wrap:wrap;gap:var(--s-2)}#drives[hidden]{display:none}#drives button{border-color:var(--line)}#drives button[aria-pressed=true]{background:var(--selected);border-color:var(--accent);font-weight:600}
 .track{display:block;height:8px;background:var(--hover);border-radius:4px;overflow:hidden}.track i{display:block;height:100%;min-width:2px;background:var(--accent);border-radius:0 4px 4px 0}
 #sizes{flex:1;min-height:0;overflow:auto;margin:0;padding:6px;list-style:none}
 #sizes button{width:100%;height:var(--row-h);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 80px;gap:var(--s-3);align-items:center;text-align:left}
@@ -209,7 +210,7 @@ dialog li{padding:5px 0;overflow-wrap:anywhere}
     <ul id="rows" aria-label="Leftovers"></ul>
   </div>
   <div id="storage" hidden>
-    <div id="drive"><h2 id="drive-title"></h2><div class="track"><i id="drive-bar"></i></div><p id="drive-text"></p></div>
+    <div id="drive"><div id="drives" role="group" aria-label="Drive to show" hidden></div><h2 id="drive-title"></h2><div class="track"><i id="drive-bar"></i></div><p id="drive-text"></p></div>
     <ul id="sizes" aria-label="Apps by size, biggest first"></ul>
   </div>
   <footer id="foot" hidden><span id="status" role="status"></span><span id="count"></span></footer>
@@ -220,7 +221,7 @@ dialog li{padding:5px 0;overflow-wrap:anywhere}
   <p id="confirm-text"></p>
   <p id="confirm-warning" hidden></p>
   <ul id="confirm-list"></ul>
-  <label id="similar-row"><input type="checkbox" id="similar"><span><b id="similar-text"></b><small>They are marked in the list above. Untick this to keep them.</small></span></label>
+  <label id="similar-row"><input type="checkbox" id="similar"><span><b id="similar-text"></b><small>Marked in the list above. Untick this to keep what is marked.</small></span></label>
   <fieldset id="how">
     <legend>What should happen to these files?</legend>
     <label><input type="radio" name="how" id="how-bin"><span><b>Move to the Recycle Bin</b><small id="how-bin-note"></small></span></label>

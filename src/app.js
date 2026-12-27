@@ -30,7 +30,7 @@ function show(id) { for (const n of ["message", "skeleton", "table", "storage"])
 
 // Fills the content area with one message, and a button if there is something to do.
 function message(symbol, title, text, label, action) {
-  show("message");
+  show("message"); $("count").textContent = "";
   $("message-icon").setAttribute("href", "#i-" + symbol);
   $("message-title").textContent = title; $("message-text").textContent = text;
   $("message-button").hidden = !label; $("message-button").textContent = label || "";
@@ -62,8 +62,16 @@ function namedAfter(app, path) {
   const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.lnk$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
   return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
 }
+// True if the name holds the app's name as whole words: UnityHub and unity-updater for Unity, but not Community.
+function carries(name, q) {
+  const text = norm(name), edges = new Set([0]); let at = 0;
+  for (const word of name.split(/[^\p{L}\p{Nd}]+|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{Nd})|(?<=\p{Nd})(?=\p{L})/u)) edges.add(at += norm(word).length);
+  for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1))
+    if (edges.has(i) && (edges.has(i + q.length) || /^(app|update|helper|launcher|setup|data|cache|crash|desktop|client|software|browser)/.test(text.slice(i + q.length)))) return true;
+  return false;
+}
 // Items that carry the app's full name are picked too. Not for parts of Windows, guesses or a typed name: those need a look first.
-const similarTo = (app, name) => !app.maybe && !app.typed && !(app.id && shared.test(app.name)) && app.queries.map(norm).some(q => q.length > 3 && norm(name).includes(q));
+const similarTo = (app, name) => !app.maybe && !app.typed && !(app.id && shared.test(app.name)) && app.queries.map(norm).some(q => q.length > 3 && carries(name, q));
 
 // Leaves out items inside another item of the list, so nothing counts twice.
 const outer = items => items.filter(i => !items.some(o => i.path.toLowerCase().startsWith(o.path.toLowerCase() + "\\")));
@@ -81,7 +89,7 @@ async function scan(app) {
 const signs = app => [app.saves && "This seems to hold saves, such as game progress.", app.recent && "Something changed in it in the last 14 days, so it may still be in use."].filter(Boolean).join(" ");
 
 // What the Recycle Bin on this item's drive can hold.
-const binSize = path => data.bins[path.slice(0, 2).toUpperCase()] ?? Infinity;
+const binSize = path => data.bins[driveOf(path)] ?? Infinity;
 const everything = () => [...data.removed, ...data.maybe, ...data.games, ...data.installed];
 
 // Drivers, parts of Windows and things other apps need.
@@ -105,11 +113,14 @@ function showApps() {
   if (!list.length) $("apps").append(make("li", {}, make("p", { textContent: "No apps match. Press Enter to search your folders for this name." })));
 }
 
+const narrow = () => getComputedStyle($("menu")).display !== "none"; // the list is behind a button
 const welcome = "Pick an app to uninstall";
 async function loadApps() {
+  say("Reading your apps…");
   try {
     const list = await readApps();
     const removed = list.removed;
+    say("");
     data = { ...list, removed: [] };
     showApps();
     // List a removed app only if it really left something behind.
@@ -122,6 +133,7 @@ async function loadApps() {
       message("folder", data.removed.length === 1 ? "1 removed app left files behind" : `${data.removed.length} removed apps left files behind`, names + (data.maybe.length ? `. The list also shows folders that App Cleaner is not sure about.` : ""), `Show ${data.removed[0].name}`, async () => open(data.removed[0]));
     }
   } catch (e) {
+    say("");
     $("apps").replaceChildren(make("li", {}, make("p", { textContent: "Could not list your apps." })));
     message("search", "Could not list your apps", e.message, "Try again", loadApps);
   }
@@ -228,17 +240,30 @@ $("heads").onclick = event => {
 
 // ---- storage ----
 const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name;
-let measuring = false;
+let measuring = false, space, onDrive = ""; // onDrive: the drive to show, or "" for all of them
+const driveOf = path => path.slice(0, 2).toUpperCase();
 
-function showStorage(drive) {
-  const all = everything();
-  const list = all.map(app => ({ app, ...sizes.get(sizeKey(app)) })).filter(x => x.size).sort((a, b) => b.size - a.size);
+// How much of an app is on each drive. What only its own estimate knows about counts where the app is installed.
+function byDrive(app, items) {
+  const parts = {}, add = (path, size) => { if (size > 0) parts[driveOf(path)] = (parts[driveOf(path)] || 0) + size; }, store = space.programs[app.id];
+  for (const i of outer(items)) add(i.path, i.size);
+  add(app.own || space.windows, appSize(app, items) - outer(items).reduce((n, i) => n + i.size, 0));
+  if (store) add(store.path, store.size);
+  return parts;
+}
+
+function showStorage() {
+  const all = everything(), here = i => !onDrive || driveOf(i.path) === onDrive, drives = space.drives.filter(d => !onDrive || d.name === onDrive);
+  const free = drives.reduce((n, d) => n + d.free, 0), room = drives.reduce((n, d) => n + d.total, 0), names = new Intl.ListFormat("en").format(drives.map(d => d.name));
+  const list = all.filter(a => sizes.has(sizeKey(a))).map(app => { const { shared, parts } = sizes.get(sizeKey(app)); return { app, shared: shared.filter(here), size: onDrive ? parts[onDrive] || 0 : Object.values(parts).reduce((n, s) => n + s, 0) }; }).filter(x => x.size).sort((a, b) => b.size - a.size);
   const done = all.filter(a => sizes.has(sizeKey(a))).length, shared = new Map(list.flatMap(x => x.shared.map(i => [i.path, i.size])));
   const sum = items => items.reduce((n, i) => n + i.size, 0);
   const total = list.reduce((n, x) => n + x.size - sum(x.shared), 0) + [...shared.values()].reduce((n, s) => n + s, 0); // folders two apps share count once
-  $("drive-title").textContent = `${nice(drive.free)} free of ${nice(drive.total)} on ${drive.name}`;
-  $("drive-bar").style.width = `${100 * (1 - drive.free / drive.total)}%`;
-  $("drive-text").textContent = `The apps below use about ${nice(total)}. Space comes back when you empty the Recycle Bin.`;
+  $("drives").hidden = space.drives.length < 2;
+  for (const b of $("drives").children) b.ariaPressed = b.value === onDrive;
+  $("drive-title").textContent = `${nice(free)} free of ${nice(room)} on ${names}`;
+  $("drive-bar").style.width = `${100 * (1 - free / room)}%`;
+  $("drive-text").textContent = total ? `The apps below use about ${nice(total)} on ${names}. Space comes back when you empty the Recycle Bin.` : done < all.length ? "Measuring your apps…" : `No apps found on ${names}.`;
   const at = document.activeElement?.closest("#sizes button")?.dataset.key;
   $("sizes").replaceChildren(...list.map(({ app, size }) => {
     const bar = make("i"); bar.style.width = `${100 * size / list[0].size}%`;
@@ -248,8 +273,8 @@ function showStorage(drive) {
     return make("li", {}, b);
   }));
   if (at) [...$("sizes").querySelectorAll("button")].find(b => b.dataset.key === at)?.focus();
-  const unknown = done - list.length;
-  say(done < all.length ? `Measured ${done} of ${all.length} apps…` : unknown ? `${unknown} apps are not shown because their size is not known.` : "");
+  const unknown = all.filter(a => sizes.has(sizeKey(a)) && !Object.keys(sizes.get(sizeKey(a)).parts).length).length;
+  say(done < all.length ? `Measured ${done} of ${all.length} apps…` : unknown ? `${unknown === 1 ? "1 app is" : `${unknown} apps are`} not shown because the size is not known.` : "");
 }
 
 async function storage() {
@@ -257,9 +282,11 @@ async function storage() {
   current = null; found = []; showApps(); count(); menu(false);
   show("skeleton"); say("Reading your drive…");
   try {
-    const drive = await run("ps-storage");
+    space = await run("ps-storage");
+    if (!space.drives.some(d => d.name === onDrive)) onDrive = "";
+    $("drives").replaceChildren(...["", ...space.drives.map(d => d.name)].map(d => make("button", { type: "button", value: d, textContent: d || "All drives", onclick: () => { onDrive = d; showStorage(); $("sizes").scrollTop = 0; } })));
     if (current || busy) return; // another app was opened meanwhile
-    show("storage"); showStorage(drive);
+    show("storage"); showStorage();
     if (measuring) return;
     measuring = true;
     const todo = everything().filter(a => !sizes.has(sizeKey(a)));
@@ -267,8 +294,8 @@ async function storage() {
       for (let app; app = todo.shift();) {
         const items = await scan(app).catch(() => []), own = (app.own || "").split("\n");
         const shared = items.filter(i => i.owner && own.includes(i.path));
-        sizes.set(sizeKey(app), { shared, size: appSize(app, [...shared, ...items.filter(i => i.similar || i.match === 2)]) + (drive.programs[app.id] || 0) });
-        if (!$("storage").hidden) showStorage(drive);
+        sizes.set(sizeKey(app), { shared, parts: byDrive(app, [...shared, ...items.filter(i => i.similar || i.match === 2)]) });
+        if (!$("storage").hidden) showStorage();
       }
     }));
     measuring = false;
@@ -335,15 +362,16 @@ async function uninstall(app, step, progress) {
   let stopped = false;
   message("trash", `Uninstalling ${app.name}${step}…`, `${progress} If its uninstaller opens a window, follow the steps there. The leftovers are removed when it has finished.`, "Stop waiting", async () => { stopped = true; });
   await run("ps-launch", { ID: app.id });
-  for (let gone = 0, bad = 0; gone < 2;) { // seen twice, so a list read at a bad moment does not count
-    await wait(1500);
+  for (let bad = 0; ;) {
+    await wait(1000);
     if (stopped) return false;
-    const list = await readApps().catch(e => { if (++bad === 4) throw e; });
-    if (!list) continue;
-    data = { ...list, removed: data.removed }; bad = 0;
-    gone = [...data.installed, ...data.used].some(a => a.id === app.id) ? 0 : gone + 1;
+    try {
+      if ((await run("ps-listed", { ID: app.id })).listed) { bad = 0; continue; }
+      const list = await readApps(); // the full list once, when the app seems gone
+      data = { ...list, removed: data.removed };
+      if (!data.installed.some(a => a.id === app.id)) return true;
+    } catch (e) { if (++bad === 4) throw e; } // one answer at a bad moment does not count
   }
-  return !stopped;
 }
 
 // Windows allows about 32,000 characters in one command, so a very long list goes in parts.
@@ -380,7 +408,7 @@ async function clear(app, items, forever, room) {
   }
   for (const { path, size } of left) {
     // When the Recycle Bin is full, Windows deletes its oldest items for good, so stop before this removal overfills it.
-    const drive = path.slice(0, 2).toUpperCase();
+    const drive = driveOf(path);
     room[drive] ??= binSize(path);
     if (size > room[drive]) { failed.push(`${path} (does not fit in the Recycle Bin)`); continue; }
     for (let tries = 1; ; tries++) { // an uninstaller may still be finishing
@@ -487,7 +515,7 @@ $("settings").onclick = () => desktop.childProcess.exec("start ms-settings:appsf
 addEventListener("keydown", event => {
   const at = document.activeElement;
   if ($("confirm").open || $("side").hidden) return;
-  if (event.ctrlKey && ["f", "k"].includes(event.key.toLowerCase()) || event.key === "/" && !at.matches("input[type=text]")) { event.preventDefault(); if (!busy) { menu(getComputedStyle($("menu")).display !== "none"); $("filter").select(); } }
+  if (event.ctrlKey && ["f", "k"].includes(event.key.toLowerCase()) || event.key === "/" && !at.matches("input[type=text]")) { event.preventDefault(); if (!busy) { menu(narrow()); $("filter").select(); } }
   else if (event.key === "Escape") menu(false);
   else if (event.key === "Delete" && !at.matches("input[type=text]")) { if (!$("table").hidden) $("uninstall").click(); }
   else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
@@ -538,7 +566,7 @@ function checkAccess(state) {
   if (state === "granted") {
     $("side").hidden = $("foot").hidden = false;
     $("work").classList.remove("wide"); document.body.classList.add("ready");
-    message("folder", welcome, "Choose one on the left, or tick several to remove them together. Apps marked \"Files left\" are already gone, but some of their files are still here. With other labels, look inside first.");
+    message("folder", welcome, "Choose one from the list, or tick several to remove them together. Apps marked \"Files left\" are already gone, but some of their files are still here. With other labels, look inside first.", narrow() && "Show your apps", async () => { await wait(0); menu(true); }); // after this click, which would close the list again
     loadApps(); $("filter").focus();
   } else if (state === "prompt") {
     message("folder", "Allow access to your app folders", "App Cleaner lists your apps, starts their uninstallers and removes what they leave behind. You choose between the Recycle Bin and deleting forever, and nothing happens until you confirm it.", "Allow access",
