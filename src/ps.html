@@ -6,7 +6,7 @@ $skip = [Text.RegularExpressions.Regex]::new('[^\p{L}\p{Nd}]')
 # Shared or system folders that must never be offered for deletion.
 $protected = [Collections.Generic.HashSet[string]]::new([string[]]('microsoft windows packages commonfiles programs temp google intel amd nvidia nvidiacorporation dell realtek packagecache windowsapps windowsnt windowsdefender windowssecurity internetexplorer microsoftshared microsoftnet modifiablewindowsapps startmenu desktop documents templates applicationdata history connecteddevicesplatform programdata programfiles windowspowershell referenceassemblies publishers virtualstore startup accessories administrativetools systemtools regid199112commicrosoft'.Split(' ')))
 # Everyday words that many different apps use as folder names.
-$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services uninstall uninstaller uninst unins install installation x64 x86 win32 win64 amd64 arm64 resources lib libs program release build dist engine binaries common shared support help'.Split(' ')))
+$generic = [Collections.Generic.HashSet[string]]::new([string[]]('file files data user users cache logs app apps application bin current installer player studio tools code game games desktop server client manager launcher setup update updater browser editor software system version local roaming storage service services uninstall uninstaller uninst unins install installation x64 x86 win32 win64 amd64 arm64 resources lib libs program release build dist root main core web old new test demo engine binaries common shared support help'.Split(' ')))
 function Get-Norm([string]$s) { $skip.Replace($s.ToLowerInvariant(), '') }
 function Get-Text([string]$s) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
 function Write-Result($value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $value))) }
@@ -89,13 +89,13 @@ foreach ($hive in 'LocalMachine', 'CurrentUser') { foreach ($view in 'Registry64
     $other = $there -and $dir -and -not ($dir + '\').StartsWith($loc + '\', 'OrdinalIgnoreCase') -and -not ($loc + '\').StartsWith($dir + '\', 'OrdinalIgnoreCase')
     foreach ($p in $places) {
       if ($other -and $p -eq $dir) { foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }; continue }
-      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and (Test-Name $leaf)) { $queries += $leaf }
+      $leaf = Get-Clean $p.Substring($p.LastIndexOf('\') + 1); if (-not $leaf.StartsWith('{') -and $leaf -match '\p{L}' -and (Test-Name $leaf)) { $queries += $leaf }
       $own += @(Get-Own $p)
       foreach ($part in $p.Split('\')) { [void]$known.Add((Get-Norm $part)) }
     }
     # The main program's name is often its data folder: Code.exe keeps its settings in AppData\Roaming\Code.
     $main = ([string]$a.GetValue('DisplayIcon')).Split(',')[0].Trim([char]34)
-    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and -not $protected.Contains((Get-Norm $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
+    if ($loc -and $main -like '*.exe' -and $main.StartsWith($loc, 'OrdinalIgnoreCase')) { $m = [IO.Path]::GetFileNameWithoutExtension($main); if ($m -notmatch 'unins|setup|update' -and ($m -eq 'Code' -or (Test-Name $m))) { $own += [Environment]::GetFolderPath('ApplicationData') + '\' + $m } }
     $own = @($own | Where-Object { [IO.Directory]::Exists($_) } | Sort-Object -Unique)
     foreach ($word in @($n, $key, [string]$a.GetValue('Publisher')) + $queries) { [void]$known.Add((Get-Norm $word)) }
     foreach ($q in $queries) { [void]$names.Add((Get-Norm $q)) }
