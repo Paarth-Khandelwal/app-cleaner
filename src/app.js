@@ -51,7 +51,7 @@ async function readApps() {
 function usedBy(app, path) {
   const p = path.toLowerCase(), overlaps = other => { const q = other.toLowerCase(); return q === p || q.startsWith(p + "\\") || p.startsWith(q + "\\"); };
   // Also folders that belong to another app without being its program folder, such as one that two apps share.
-  return (data.used.find(u => u.id !== app.id && overlaps(u.path)) || data.installed.find(a => a.id !== app.id && a.own && a.own.split("\n").some(overlaps)))?.name;
+  return (data.used.find(u => u.id !== app.id && overlaps(u.path)) || data.installed.find(a => a.id !== app.id && a.own && a.own.split("\n").some(overlaps)) || data.games.find(g => sizeKey(g) !== sizeKey(app) && overlaps(g.own)))?.name;
 }
 
 const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
@@ -59,7 +59,7 @@ const norm = text => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
 function namedAfter(app, path) {
   if (/^.:\\program files( \(x86\))?\\windows /i.test(path)) return "Windows";
   if (/claude/i.test(path.replace(/^.:\\users\\[^\\]+/i, ""))) return "Claude"; // not the name of the person's own folder
-  const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.lnk$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
+  const name = norm(path.slice(path.lastIndexOf("\\") + 1).replace(/\.(lnk|url)$/i, "")), longest = a => Math.max(0, ...a.queries.map(norm).filter(q => name.includes(q)).map(q => q.length));
   return data.installed.find(a => a.id !== app.id && longest(a) > 3 && longest(a) >= longest(app))?.name;
 }
 // True if the name holds the app's name as whole words: UnityHub and unity-updater for Unity, but not Community.
@@ -78,12 +78,28 @@ const outer = items => items.filter(i => !items.some(o => i.path.toLowerCase().s
 // Windows' own estimate is used when it is larger: some program files sit in places this app does not search.
 const appSize = (app, items) => Math.max(app.estimate || 0, outer(items).reduce((n, i) => n + i.size, 0));
 
-async function scan(app) {
-  const items = await run("ps-scan", { QUERIES: app.queries.join("\n"), OWN: app.own || "" });
-  return items.map(i => {
+// Finds everything that belongs to these apps, in one walk through the folders. Gives one list per app.
+async function scanAll(apps) {
+  const lists = await run("ps-scan", { APPS: JSON.stringify(apps.map(a => ({ queries: a.queries, own: a.own || "" }))) });
+  return apps.map((app, n) => lists[n].items.map(i => {
     const cut = i.path.lastIndexOf("\\"), owner = usedBy(app, i.path) || (i.match === 1 ? namedAfter(app, i.path) : ""), name = i.path.slice(cut + 1), similar = !owner && i.match === 1 && similarTo(app, name), big = i.size > binSize(i.path);
     return { ...i, owner, big, name, similar, place: i.path.slice(0, cut), match: owner ? 0 : i.match, ticked: similar || !owner && i.match === 2 && !app.maybe };
-  });
+  }));
+}
+const scan = async app => (await scanAll([app]))[0];
+
+// Scans many apps, up to 12 in one go and three goes at a time. left() gives the apps still to do.
+async function scanEach(left, got) {
+  const taken = new Set();
+  await Promise.all([1, 2, 3].map(async () => {
+    for (;;) {
+      const some = [];
+      for (const a of left()) if (some.length < 12 && JSON.stringify(some).length < 10000 && !taken.has(sizeKey(a))) { taken.add(sizeKey(a)); some.push(a); }
+      if (!some.length) return;
+      const lists = await scanAll(some);
+      some.forEach((a, n) => got(a, lists[n]));
+    }
+  }));
 }
 
 const signs = app => [app.saves && "This seems to hold saves, such as game progress.", app.recent && "Something changed in it in the last 14 days, so it may still be in use."].filter(Boolean).join(" ");
@@ -124,9 +140,7 @@ async function loadApps() {
     data = { ...list, removed: [] };
     showApps();
     // List a removed app only if it really left something behind.
-    for (const app of removed) {
-      if ((await scan(app).catch(() => [])).some(i => i.ticked && i.match === 2)) { data.removed.push(app); showApps(); }
-    }
+    await scanEach(() => removed, (app, items) => { if (items.some(i => i.ticked && i.match === 2)) { data.removed.push(app); showApps(); } }).catch(() => {});
     // Only over the first message, never over something the person has opened meanwhile.
     if (data.removed.length && !$("message").hidden && $("message-title").textContent === welcome) {
       const names = data.removed.map(a => a.name).join(", ");
@@ -239,7 +253,7 @@ $("heads").onclick = event => {
 };
 
 // ---- storage ----
-const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name;
+const sizes = new Map(), sizeKey = app => app.id || "gone " + app.name + (app.game ? app.own : "");
 let measuring = false, space, onDrive = ""; // onDrive: the drive to show, or "" for all of them
 const driveOf = path => path.slice(0, 2).toUpperCase();
 
@@ -247,12 +261,14 @@ const driveOf = path => path.slice(0, 2).toUpperCase();
 function byDrive(app, items) {
   const parts = {}, add = (path, size) => { if (size > 0) parts[driveOf(path)] = (parts[driveOf(path)] || 0) + size; }, store = space.programs[app.id];
   for (const i of outer(items)) add(i.path, i.size);
-  add(app.own || space.windows, appSize(app, items) - outer(items).reduce((n, i) => n + i.size, 0));
+  add(app.at || app.own || space.windows, appSize(app, items) - outer(items).reduce((n, i) => n + i.size, 0));
   if (store) add(store.path, store.size);
   return parts;
 }
 
 function showStorage() {
+  if ($("storage").hidden) return;
+  if ($("sizes").matches(":active")) return setTimeout(showStorage, 200); // a click on a row gets lost if the row is replaced under it
   const all = everything(), here = i => !onDrive || driveOf(i.path) === onDrive, drives = space.drives.filter(d => !onDrive || d.name === onDrive);
   const free = drives.reduce((n, d) => n + d.free, 0), room = drives.reduce((n, d) => n + d.total, 0), names = new Intl.ListFormat("en").format(drives.map(d => d.name));
   const list = all.filter(a => sizes.has(sizeKey(a))).map(app => { const { shared, parts } = sizes.get(sizeKey(app)); return { app, shared: shared.filter(here), size: onDrive ? parts[onDrive] || 0 : Object.values(parts).reduce((n, s) => n + s, 0) }; }).filter(x => x.size).sort((a, b) => b.size - a.size);
@@ -280,7 +296,7 @@ function showStorage() {
 async function storage() {
   if (busy || !data) return;
   current = null; found = []; showApps(); count(); menu(false);
-  show("skeleton"); say("Reading your drive…");
+  show("skeleton"); say("Reading your drives…");
   try {
     space = await run("ps-storage");
     if (!space.drives.some(d => d.name === onDrive)) onDrive = "";
@@ -289,17 +305,17 @@ async function storage() {
     show("storage"); showStorage();
     if (measuring) return;
     measuring = true;
-    const todo = everything().filter(a => !sizes.has(sizeKey(a)));
-    await Promise.all([1, 2, 3, 4].map(async () => {
-      for (let app; app = todo.shift();) {
-        const items = await scan(app).catch(() => []), own = (app.own || "").split("\n");
-        const shared = items.filter(i => i.owner && own.includes(i.path));
+    try {
+      await scanEach(() => everything().filter(a => !sizes.has(sizeKey(a))), (app, items) => {
+        const own = (app.own || "").split("\n"), shared = items.filter(i => i.owner && own.includes(i.path));
         sizes.set(sizeKey(app), { shared, parts: byDrive(app, [...shared, ...items.filter(i => i.similar || i.match === 2)]) });
-        if (!$("storage").hidden) showStorage();
-      }
-    }));
-    measuring = false;
-  } catch (e) { say(""); message("search", "Could not measure your storage", e.message, "Try again", storage); }
+        showStorage();
+      });
+    } finally { measuring = false; }
+  } catch (e) {
+    if (current || busy || $("storage").hidden && $("skeleton").hidden) return; // something else is on screen by now
+    say(""); message("search", "Could not measure your storage", e.message, "Try again", storage);
+  }
 }
 $("storage-open").onclick = storage;
 
@@ -343,7 +359,7 @@ function showJobs() {
   $("similar-text").textContent = `Also remove ${similar} with a similar name`;
   choose();
 }
-$("similar").onchange = showJobs;
+$("similar").onchange = () => { const forever = $("how-forever").checked; showJobs(); if (forever) { $("how-forever").checked = true; choose(); } };
 
 // Deleting forever needs its own tick, so it cannot happen by pressing one button too fast.
 function choose() {
@@ -496,9 +512,9 @@ async function bulk() {
   menu(false); current = null; found = []; showApps(); show("skeleton"); say(`Looking for everything that belongs to ${apps.length} apps…`);
   setBusy(true);
   try {
-    const list = apps.map(app => ({ app })), todo = [...list];
+    const list = apps.map(app => ({ app }));
     // Only items with the same name, never the "Check first" ones: those need a look in the details.
-    await Promise.all([1, 2, 3, 4].map(async () => { for (let j; j = todo.shift();) { const all = await scan(j.app); j.items = all.filter(i => i.match === 2); j.similar = all.filter(i => i.similar); } }));
+    await scanEach(() => apps, (app, all) => { const j = list.find(j => j.app === app); j.items = all.filter(i => i.match === 2); j.similar = all.filter(i => i.similar); });
     setBusy(false); say("");
     const ready = list.filter(j => j.app.id || j.items.length || j.similar.length);
     if (!ready.length) return message("check", "Nothing found", "These apps left nothing that can be removed.");
